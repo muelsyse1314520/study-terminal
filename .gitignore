@@ -1,0 +1,33 @@
+# Dependencies and build products
+node_modules/
+dist/
+build/
+release/
+coverage/
+*.tsbuildinfo
+*.log
+# Downloaded office runtime, packaging caches, local test output
+vendor/
+.cache/
+test-results/
+playwright-report/
+# Personal library, backups and credentials
+library/
+userdata/
+backups/
+*.sqlite*
+*.db*
+*.studybackup
+*.pptx
+*.pdf
+.env*
+!.env.example
+*.pfx
+*.pem
+# Editors and OS
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+.DS_Store
+!tests/embedded-glyphs.pdf

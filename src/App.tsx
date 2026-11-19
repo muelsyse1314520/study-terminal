@@ -1,0 +1,539 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  getDocument,
+  GlobalWorkerOptions,
+  type PDFDocumentProxy,
+} from "pdfjs-dist/legacy/build/pdf.mjs";
+import worker from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
+import { ReaderPage } from "./ReaderPage";
+import { labels, type Doc, type Note, type Anchor, type Kind } from "./types";
+import "./style.css";
+// Keep the display API and worker on the same compatibility build. Embedded
+// TrueType fonts in PDF.js 5 require Math.sumPrecise in the worker.
+GlobalWorkerOptions.workerSrc = worker;
+const api = window.study;
+const stem = (name: string) => name.replace(/\.[^.]+$/, "");
+function Book({ large = false }: { large?: boolean }) {
+  return (
+    <svg
+      width={large ? 94 : 26}
+      height={large ? 94 : 26}
+      viewBox="0 0 64 64"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M10 15q10-3 21 4v33q-10-7-21-4z"
+        fill="currentColor"
+        opacity=".22"
+      />
+      <path
+        d="M32 19q11-8 22-6v34q-12-1-22 6M32 19q-10-7-22-5v33q11-2 22 6V19Z"
+        stroke="currentColor"
+        strokeWidth="3"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M38 24l10-4m-10 12 10-4m-32-6 9 3m-9 6 9 3"
+        stroke="currentColor"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+function Workspace({
+  initial,
+  home,
+  notify,
+}: {
+  initial: Doc;
+  home: () => void;
+  notify: (s: string) => void;
+}) {
+  const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null),
+    [notes, setNotes] = useState<Note[]>([]);
+  const [page, setPage] = useState(initial.page),
+    [zoom, setZoom] = useState(initial.zoom),
+    [rotation, setRotation] = useState(initial.rotation);
+  const [mode, setMode] = useState<Kind | "read">("read"),
+    [panel, setPanel] = useState(true),
+    [focus, setFocus] = useState<string | null>(null),
+    [jump, setJump] = useState(0);
+  const [state, setState] = useState(""),
+    [error, setError] = useState(""),
+    edits = useRef(0);
+  const selected = notes.find((n) => n.id === focus) ?? null;
+  useEffect(() => {
+    let closed = false,
+      task: ReturnType<typeof getDocument> | undefined;
+    (async () => {
+      const [bytes, items] = await Promise.all([
+        api.pdf(initial.id),
+        api.notes(initial.id),
+      ]);
+      if (closed) return;
+      setNotes(items);
+      const asset = (name: string) =>
+        new URL("./pdf/" + name + "/", document.baseURI).href;
+      task = getDocument({
+        data: bytes,
+        cMapUrl: asset("cmaps"),
+        cMapPacked: true,
+        standardFontDataUrl: asset("standard_fonts"),
+        wasmUrl: asset("wasm"),
+        iccUrl: asset("iccs"),
+      });
+      const file = await task.promise;
+      if (!closed) setPdf(file);
+    })().catch((e) => {
+      if (!closed) setError(String(e));
+    });
+    return () => {
+      closed = true;
+      void task?.destroy();
+    };
+  }, [initial.id]);
+  useEffect(() => {
+    api
+      .progress(initial.id, page, zoom, rotation)
+      .catch((e) => setError(String(e)));
+  }, [initial.id, page, zoom, rotation]);
+  async function add(anchor: Anchor) {
+    try {
+      const note = await api.annotate(initial.id, anchor, "");
+      setNotes((items) => [...items, note]);
+      setFocus(note.id);
+      setPanel(true);
+      setState("已保存");
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+  function edit(note: Note, body: string) {
+    const sequence = ++edits.current;
+    setNotes((items) =>
+      items.map((n) => (n.id === note.id ? { ...n, body } : n)),
+    );
+    setState("保存中…");
+    api
+      .edit(note.id, body)
+      .then(() => {
+        if (sequence === edits.current) setState("已保存");
+      })
+      .catch((e) => {
+        setState("保存失败");
+        setError(String(e));
+      });
+  }
+  function locate(note: Note) {
+    setPage(note.anchor.page);
+    setFocus(note.id);
+    setJump((j) => j + 1);
+  }
+  const current = notes.filter((n) => n.anchor.page === page).length;
+  return (
+    <main className="reader">
+      <header className="reader-head">
+        <button onClick={home}>‹ 资料库</button>
+        <div>
+          <small>{initial.course}</small>
+          <strong>{stem(initial.name)}</strong>
+        </div>
+        <button
+          className="right"
+          onClick={() =>
+            api.original(initial.id).catch((e) => notify(String(e)))
+          }
+        >
+          打开原件 ↗
+        </button>
+      </header>
+      <section className="tools">
+        <div className="tool-group">
+          {(["read", "highlight", "underline", "box", "ink"] as const).map(
+            (k) => (
+              <button
+                className={k === mode ? "active" : ""}
+                key={k}
+                onClick={() => setMode(k)}
+              >
+                {k === "read" ? "阅读" : labels[k]}
+              </button>
+            ),
+          )}
+        </div>
+        <select
+          aria-label="缩放"
+          value={zoom}
+          onChange={(e) => setZoom(Number(e.target.value))}
+        >
+          {[0.5, 0.75, 1, 1.25, 1.5, 2, 3].map((v) => (
+            <option key={v} value={v}>
+              {v === 1 ? "适合宽度" : v * 100 + "%"}
+            </option>
+          ))}
+        </select>
+        <button onClick={() => setRotation((rotation + 90) % 360)}>
+          旋转 ↻
+        </button>
+        <button className="right" onClick={() => setPanel(!panel)}>
+          笔记 {notes.length}
+        </button>
+      </section>
+      {error && (
+        <div className="error" role="alert">
+          {error} <button onClick={() => setError("")}>关闭</button>
+        </div>
+      )}
+      <div className="reader-body">
+        <section className="viewer">
+          {pdf ? (
+            <ReaderPage
+              pdf={pdf}
+              page={page}
+              navigate={setPage}
+              zoom={zoom}
+              rotation={rotation}
+              mode={mode}
+              notes={notes}
+              focus={selected}
+              jump={jump}
+              save={add}
+              fail={setError}
+            />
+          ) : (
+            <p className="empty">正在读取课件…</p>
+          )}
+          <footer>
+            <button disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+              ‹ 上一页
+            </button>
+            <label>
+              第{" "}
+              <input
+                key={page}
+                aria-label="页码"
+                type="number"
+                min={1}
+                max={initial.pages}
+                defaultValue={page}
+                onBlur={(e) => {
+                  const p = Number(e.target.value);
+                  if (Number.isInteger(p) && p >= 1 && p <= initial.pages)
+                    setPage(p);
+                  else e.target.value = String(page);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.currentTarget.blur();
+                }}
+              />{" "}
+              / {initial.pages} 页
+            </label>
+            <button
+              disabled={page >= initial.pages}
+              onClick={() => setPage((p) => p + 1)}
+            >
+              下一页 ›
+            </button>
+          </footer>
+        </section>
+        {panel && (
+          <aside className="notes">
+            <small>课件批注</small>
+            <h2>我的笔记</h2>
+            <p className="muted">
+              共 {notes.length} 条 · 本页 {current} 条
+            </p>
+            {!notes.length && (
+              <div className="note-hint">
+                使用上方的高亮、下划线或圈画工具，在原页标记后即可写笔记。
+              </div>
+            )}
+            {[...notes].reverse().map((n) => (
+              <article
+                key={n.id}
+                className={focus === n.id ? "note selected" : "note"}
+              >
+                <button className="anchor" onClick={() => locate(n)}>
+                  第 {n.anchor.page} 页 · {labels[n.anchor.kind]} ↗
+                </button>
+                {n.anchor.quote && <blockquote>{n.anchor.quote}</blockquote>}
+                {focus === n.id ? (
+                  <>
+                    <textarea
+                      aria-label="笔记正文"
+                      placeholder="写下你的想法…"
+                      value={n.body}
+                      onChange={(e) => edit(n, e.target.value)}
+                    />
+                    <div className="note-actions">
+                      <small>{state}</small>
+                      <button
+                        onClick={async () => {
+                          if (!window.confirm("删除这条笔记及其标记？")) return;
+                          try {
+                            await api.remove(n.id);
+                            setNotes((items) =>
+                              items.filter((i) => i.id !== n.id),
+                            );
+                            setFocus(null);
+                          } catch (e) {
+                            setError(String(e));
+                          }
+                        }}
+                      >
+                        删除
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <button className="body-preview" onClick={() => locate(n)}>
+                    {n.body || "添加笔记…"}
+                  </button>
+                )}
+              </article>
+            ))}
+          </aside>
+        )}
+      </div>
+    </main>
+  );
+}
+function App() {
+  const [docs, setDocs] = useState<Doc[]>([]),
+    [doc, setDoc] = useState<Doc | null>(null),
+    [filter, setFilter] = useState(""),
+    [query, setQuery] = useState("");
+  const [importing, setImporting] = useState(false),
+    [course, setCourse] = useState(""),
+    [busy, setBusy] = useState(""),
+    [message, setMessage] = useState("");
+  const load = useCallback(async () => setDocs(await api.list()), []);
+  useEffect(() => {
+    load().catch((e) => setMessage(String(e)));
+  }, [load]);
+  async function enter() {
+    setImporting(false);
+    setMessage("");
+    setBusy("正在导入课件…");
+    try {
+      const added = await api.import(course.trim() || "未分类");
+      if (added) {
+        await load();
+        setDoc(added);
+      }
+    } catch (e) {
+      setMessage(String(e));
+    } finally {
+      setBusy("");
+    }
+  }
+  async function archive(action: "backup" | "restore") {
+    setBusy(action === "backup" ? "正在备份…" : "正在校验备份…");
+    try {
+      if (await api[action]()) {
+        if (action === "restore") {
+          setFilter("");
+          setQuery("");
+          await load();
+        }
+        setMessage(action === "backup" ? "备份已导出" : "已打开恢复的资料库");
+      }
+    } catch (e) {
+      setMessage(String(e));
+    } finally {
+      setBusy("");
+    }
+  }
+  const courses = [...new Set(docs.map((d) => d.course))];
+  const visible = docs.filter(
+    (d) =>
+      (!filter || d.course === filter) &&
+      d.name.toLowerCase().includes(query.toLowerCase()),
+  );
+  const recent = docs.find((d) => d.lastRead > 0);
+  const openImport = () => {
+    setCourse(filter);
+    setImporting(true);
+  };
+  return (
+    <>
+      {doc ? (
+        <Workspace
+          key={doc.id}
+          initial={doc}
+          home={() => {
+            setDoc(null);
+            load().catch((e) => setMessage(String(e)));
+          }}
+          notify={setMessage}
+        />
+      ) : (
+        <div className="library">
+          <nav>
+            <div className="brand">
+              <Book />
+              学习终端
+            </div>
+            <div className="nav-title">我的空间</div>
+            <button
+              className={!filter ? "nav-item chosen" : "nav-item"}
+              onClick={() => setFilter("")}
+            >
+              ▤　全部资料 <span>{docs.length}</span>
+            </button>
+            <div className="nav-title">课程</div>
+            {courses.map((c) => (
+              <button
+                className={filter === c ? "nav-item chosen" : "nav-item"}
+                key={c}
+                onClick={() => setFilter(c)}
+              >
+                {c}
+                <span>{docs.filter((d) => d.course === c).length}</span>
+              </button>
+            ))}
+            <div className="archives">
+              <button disabled={!!busy} onClick={() => archive("backup")}>
+                导出资料库备份
+              </button>
+              <button disabled={!!busy} onClick={() => archive("restore")}>
+                从备份恢复
+              </button>
+            </div>
+          </nav>
+          <div className="library-main">
+            <header className="heading">
+              <div>
+                <small>个人资料库</small>
+                <h1>{filter || "全部资料"}</h1>
+              </div>
+              <button
+                className="primary"
+                disabled={!!busy}
+                onClick={openImport}
+              >
+                ＋ 导入课件
+              </button>
+            </header>
+            {recent && !filter && (
+              <section className="recent">
+                <Book large />
+                <div>
+                  <small>继续上次阅读</small>
+                  <h2>{stem(recent.name)}</h2>
+                  <p>
+                    {recent.course}　·　第 {recent.page} / {recent.pages} 页
+                  </p>
+                </div>
+                <button onClick={() => setDoc(recent)}>继续阅读 →</button>
+              </section>
+            )}
+            <div className="section-title">
+              <h2>
+                课件 <em>{visible.length}</em>
+              </h2>
+              <input
+                aria-label="搜索课件"
+                placeholder="按文件名搜索"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </div>
+            {!visible.length ? (
+              <section className="empty-library">
+                <Book large />
+                <h2>{docs.length ? "没有匹配的课件" : "导入第一份课件"}</h2>
+                <p>
+                  {docs.length
+                    ? "调整课程或搜索词后再试。"
+                    : "支持 PDF 和 PowerPoint (.pptx)，导入后即可离线阅读与批注。"}
+                </p>
+                {!docs.length && (
+                  <button disabled={!!busy} onClick={openImport}>
+                    选择本地文件
+                  </button>
+                )}
+              </section>
+            ) : (
+              <div className="doc-list">
+                {visible.map((d) => (
+                  <button className="doc" key={d.id} onClick={() => setDoc(d)}>
+                    <span className="file-type">
+                      {d.name.toLowerCase().endsWith("pptx") ? "PPTX" : "PDF"}
+                    </span>
+                    <div>
+                      <strong>{stem(d.name)}</strong>
+                      <p>
+                        {d.course}　·　{d.pages} 页　·　导入于{" "}
+                        {new Date(d.created).toLocaleString("zh-CN")}
+                      </p>
+                    </div>
+                    <span className="doc-page">第 {d.page} 页 ›</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+      {importing && (
+        <div className="veil">
+          <form
+            className="modal"
+            onSubmit={(e) => {
+              e.preventDefault();
+              enter();
+            }}
+          >
+            <small>本地资料</small>
+            <h2>导入课件</h2>
+            <label>
+              课程名称
+              <input
+                autoFocus
+                list="courses"
+                value={course}
+                placeholder="未分类"
+                onChange={(e) => setCourse(e.target.value)}
+              />
+            </label>
+            <datalist id="courses">
+              {courses.map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </datalist>
+            <p>选择 PDF 或 PPTX，原件会一并保存在资料库中。</p>
+            <div>
+              <button type="button" onClick={() => setImporting(false)}>
+                取消
+              </button>
+              <button className="primary">选择文件…</button>
+            </div>
+          </form>
+        </div>
+      )}
+      {busy && (
+        <div className="veil">
+          <div className="modal">
+            {busy}{" "}
+            {busy.includes("导入") && (
+              <button onClick={() => api.cancel()}>取消导入</button>
+            )}
+          </div>
+        </div>
+      )}
+      {message && (
+        <div role="status" className="toast">
+          {message}
+          <button aria-label="关闭提示" onClick={() => setMessage("")}>
+            ×
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);
