@@ -1,0 +1,267 @@
+const { _electron: electron, expect } = require("@playwright/test");
+const fs = require("node:fs/promises"),
+  os = require("node:os"),
+  path = require("node:path"),
+  http = require("node:http"),
+  assert = require("node:assert/strict");
+const { PDFDocument } = require("pdf-lib");
+(async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "study-composer-")),
+    profile = path.join(root, "profile"),
+    file = path.join(root, "lesson.pdf");
+  let app,
+    w,
+    offline = false,
+    delay = false,
+    dropEffort = false;
+  const requests = [],
+    pageErrors = [];
+  const server = http.createServer(async (req, res) => {
+    if (req.method === "GET") {
+      res.writeHead(offline ? 503 : 200, {
+        "Content-Type": "application/json",
+      });
+      res.end(
+        JSON.stringify({
+          data: [
+            { id: "alpha", effort: { supported_levels: ["low", "high"] } },
+            dropEffort
+              ? { id: "beta" }
+              : { id: "beta", effort: { supported_levels: ["low"] } },
+          ],
+        }),
+      );
+      return;
+    }
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const data = JSON.parse(Buffer.concat(chunks).toString());
+    requests.push(data);
+    if (delay) return;
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              content:
+                "**课件依据** [S1]\n\n- 行内公式 \\(G=HF+N\\) 与 $h^2$\n\n\\[G=H\\cdot F+N\\]\n\n|符号|含义|\n|---|---|\n|H|频率响应|\n\n```text\n\\(literal\\)\n```\n\n    \\(indent\\)\n\n<script>alert(1)</script>\n\n" +
+                Array.from(
+                  { length: 65 },
+                  (_, i) =>
+                    "说明 " +
+                    (i + 1) +
+                    "：这一段用于验证长回答时输入区保持可见。",
+                ).join("\n"),
+            },
+          },
+        ],
+      }),
+    );
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const endpoint = "http://127.0.0.1:" + server.address().port + "/v1";
+  const pdf = await PDFDocument.create(),
+    page = pdf.addPage([600, 500]);
+  page.drawText("First selection: velocity and acceleration.", {
+    x: 30,
+    y: 420,
+    size: 16,
+  });
+  page.drawText("Second selection: force and energy.", {
+    x: 30,
+    y: 350,
+    size: 16,
+  });
+  await fs.writeFile(file, await pdf.save());
+  async function select(w, index = 0) {
+    await expect(w.locator(".paper")).toHaveAttribute("data-ready", "true");
+    await w.locator(".textLayer").evaluate((el, index) => {
+      const node = [...el.querySelectorAll("span")].filter((s) =>
+        s.textContent.trim(),
+      )[index];
+      const r = document.createRange();
+      r.selectNodeContents(node);
+      getSelection().removeAllRanges();
+      getSelection().addRange(r);
+      el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    }, index);
+  }
+  async function bounds(w) {
+    const pane = await w.locator(".ai-panel").boundingBox(),
+      input = await w.locator(".chat-composer").boundingBox();
+    assert.ok(
+      input.y >= pane.y && input.y + input.height <= pane.y + pane.height + 1,
+      "composer stays inside sidebar",
+    );
+    assert.ok(
+      pane.y + pane.height <= (await w.evaluate(() => innerHeight)) + 1,
+      "sidebar stays in viewport",
+    );
+    return input;
+  }
+  try {
+    app = await electron.launch({
+      args: [
+        ...(process.env.STUDY_TEST_EXE ? [] : ["."]),
+        "--user-data-dir=" + profile,
+      ],
+      executablePath: process.env.STUDY_TEST_EXE || require("electron"),
+      timeout: 60000,
+    });
+    w = await app.firstWindow();
+    w.on("pageerror", (e) => {
+      pageErrors.push(e.message);
+      console.error("PAGE ERROR", e.message);
+    });
+    await w.getByRole("heading", { name: "全部资料" }).waitFor();
+    await app.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({
+        canceled: false,
+        filePaths: [file],
+      });
+    }, file);
+    await w.getByRole("button", { name: "＋ 导入课件" }).click();
+    await w.getByRole("button", { name: "选择文件…" }).click();
+    await w.getByRole("button", { name: "AI 问答", exact: true }).click();
+    await expect(w.getByLabel("你的问题")).toBeVisible();
+    await expect(
+      w
+        .locator(".ai-panel")
+        .getByRole("button", { name: "模型设置", exact: true }),
+    ).toHaveCount(0);
+    await expect(w.getByLabel("API Key", { exact: true })).toHaveCount(0);
+    await w.evaluate(
+      (endpoint) =>
+        window.study.modelSave({
+          baseURL: endpoint,
+          model: "alpha",
+          key: "synthetic-key",
+          clearKey: false,
+          reasoning: "default",
+        }),
+      endpoint,
+    );
+    await w.getByRole("button", { name: "刷新可用模型" }).click();
+    await w.getByLabel("你的问题").fill("无选区自由提问");
+    await expect(
+      w.getByRole("button", { name: "发送 ↑", exact: true }),
+    ).toBeEnabled();
+    await w.getByRole("button", { name: "发送 ↑", exact: true }).click();
+    await expect(w.locator(".answer strong")).toContainText("课件依据");
+    await expect(w.locator(".answer .katex").first()).toBeVisible();
+    assert.ok(!JSON.stringify(requests.at(-1)).includes("First selection"));
+    await expect(w.locator(".send-preview")).toHaveCount(0);
+    await expect(w.locator(".answer ul")).toBeVisible();
+    await expect(w.locator(".answer table")).toBeVisible();
+    await expect(w.locator(".answer pre").first()).toContainText(
+      "\\(literal\\)",
+    );
+    await expect(w.locator(".answer pre").nth(1)).toContainText("\\(indent\\)");
+    await expect(w.locator(".answer script,.answer img")).toHaveCount(0);
+    await w.getByLabel("问答模型").selectOption("beta");
+    await w.getByLabel("问答推理等级").selectOption("low");
+    await w.getByLabel("你的问题").fill("检查模型列表变化");
+    dropEffort = true;
+    await w.getByRole("button", { name: "刷新可用模型" }).click();
+    await expect(w.locator(".model-warning")).toContainText("重新选择");
+    await expect(w.getByLabel("问答推理等级")).toHaveValue("low");
+    await expect(
+      w.getByRole("button", { name: "发送 ↑", exact: true }),
+    ).toBeDisabled();
+    await w.getByLabel("问答推理等级").selectOption("default");
+    dropEffort = false;
+    await w.getByRole("button", { name: "刷新可用模型" }).click();
+    await expect(w.getByLabel("问答推理等级")).toBeEnabled();
+    const count = requests.length;
+    await w.getByLabel("发送范围").selectOption("page");
+    await w.getByLabel("你的问题").fill("解释当前页");
+    await w.getByLabel("你的问题").press("Control+Enter");
+    await expect.poll(() => requests.length).toBe(count + 1);
+    await expect(
+      w
+        .locator(".answer")
+        .last()
+        .getByRole("button", { name: "[S1] 第 1 页", exact: true }),
+    ).toBeVisible();
+    assert.ok(JSON.stringify(requests.at(-1)).includes("First selection"));
+    await w.getByRole("button", { name: "新会话", exact: true }).click();
+    await w.getByLabel("历史会话").selectOption({ index: 1 });
+    await expect(w.getByLabel("发送范围")).toHaveValue("page");
+    await w.getByLabel("你的问题").fill("切换选区保留草稿");
+    await select(w);
+    await expect(w.getByLabel("你的问题")).toHaveValue("切换选区保留草稿");
+    const split = w.getByRole("separator", { name: "调整阅读区与侧栏宽度" }),
+      before = await w.locator(".ai-container").boundingBox(),
+      box = await split.boundingBox();
+    await w.mouse.move(box.x + box.width / 2, box.y + 30);
+    await w.mouse.down();
+    await w.mouse.move(box.x - 100, box.y + 30);
+    await w.mouse.up();
+    assert.ok(
+      (await w.locator(".ai-container").boundingBox()).width >
+        before.width + 60,
+    );
+    const input = await w.getByLabel("你的问题").boundingBox();
+    await w.getByRole("separator", { name: "调整输入框高度" }).focus();
+    await w.getByRole("separator", { name: "调整输入框高度" }).press("ArrowUp");
+    assert.ok(
+      (await w.getByLabel("你的问题").boundingBox()).height > input.height,
+    );
+    await w.getByRole("button", { name: "框图提问", exact: true }).click();
+    const overlay = await w.locator(".overlay").boundingBox();
+    await w.mouse.move(overlay.x + 20, overlay.y + 30);
+    await w.mouse.down();
+    await w.mouse.move(overlay.x + 160, overlay.y + 100);
+    await w.mouse.up();
+    await expect(w.locator(".source-card")).toContainText("图表选区");
+    await w.getByLabel("你的问题").fill("未经读图测试直接发图");
+    await w.getByRole("button", { name: "发送 ↑", exact: true }).click();
+    await expect(w.locator(".answer")).toContainText("课件依据");
+    assert.ok(Array.isArray(requests.at(-1).messages.at(-1).content));
+    await fs.mkdir("test-results", { recursive: true });
+    await w.locator(".chat-messages").evaluate((el) => (el.scrollTop = 0));
+    await w.screenshot({ path: "test-results/v0.2.3-formulas.png" });
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].setBounds({ width: 880, height: 620 }),
+    );
+    await w.getByRole("separator", { name: "调整输入框高度" }).focus();
+    await w.getByRole("separator", { name: "调整输入框高度" }).press("End");
+    await w.locator(".source-card summary").click();
+    offline = true;
+    await w.getByRole("button", { name: "刷新可用模型" }).click();
+    await expect(w.locator(".model-warning")).toContainText("503");
+    delay=true;await w.getByLabel('你的问题').fill('小窗口取消请求');await w.getByRole('button',{name:'发送 ↑',exact:true}).click();
+    await expect(w.getByRole('button',{name:'停止生成'})).toBeInViewport();await bounds(w);
+    await w.getByRole('button',{name:'停止生成'}).click();await expect(w.locator('.composer-error')).toContainText('已取消');delay=false;
+    await bounds(w);
+    await expect(
+      w.getByRole("button", { name: "发送 ↑", exact: true }),
+    ).toBeInViewport();
+    await fs.mkdir("test-results", { recursive: true });
+    await w.screenshot({ path: "test-results/v0.2.3-chat.png" });
+    assert.deepEqual(pageErrors, []);
+    console.log(
+      "PASS: free chat, current page without selection, direct image without probe, Markdown/math/citations, resize and small window",
+    );
+  } catch (e) {
+    if (w) {
+      await w.screenshot({ path: "test-results/composer-error.png" });
+      console.error((await w.locator("body").innerText()).slice(0, 3500));
+    }
+    throw e;
+  } finally {
+    if (app) await app.close();
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+    await fs.rm(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 300,
+    });
+  }
+})().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

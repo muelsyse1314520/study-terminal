@@ -1,7 +1,7 @@
 {
   "name": "study-terminal",
-  "version": "0.1.1",
-  "description": "Windows 本地课件阅读与批注",
+  "version": "0.2.3",
+  "description": "Windows 本地课件阅读、批注与 AI 问答",
   "author": "Study Terminal contributors",
   "private": true,
   "main": "desktop/main.cjs",
@@ -14,19 +14,26 @@
     "dist:win": "npm run prepare:office && npm run build && electron-builder --win nsis --x64 --publish never"
   },
   "dependencies": {
+    "katex": "0.19.1",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^5.4.149",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "react-markdown": "10.1.0",
+    "rehype-katex": "7.0.1",
+    "remark-gfm": "4.0.1",
+    "remark-math": "6.0.0",
+    "remark-parse": "11.0.0",
+    "unified": "11.0.5"
   },
   "devDependencies": {
-    "electron": "^41.0.0",
-    "electron-builder": "^26.0.0",
-    "vite": "^7.2.0",
-    "typescript": "^5.9.0",
+    "@playwright/test": "^1.58.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
-    "@playwright/test": "^1.58.0"
+    "electron": "^41.0.0",
+    "electron-builder": "^26.0.0",
+    "typescript": "^5.9.0",
+    "vite": "^7.2.0"
   },
   "build": {
     "appId": "local.studyterminal.desktop",

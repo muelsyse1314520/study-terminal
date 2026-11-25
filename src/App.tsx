@@ -7,8 +7,18 @@ import {
 } from "pdfjs-dist/legacy/build/pdf.mjs";
 import worker from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 import { ReaderPage } from "./ReaderPage";
-import { labels, type Doc, type Note, type Anchor, type Kind } from "./types";
+import {
+  labels,
+  type Doc,
+  type Note,
+  type Anchor,
+  type Kind,
+  type Mode,
+} from "./types";
 import "./style.css";
+import { AiPanel } from "./AiPanel";
+import { ResizeHandle, useSavedSize } from "./ResizeHandle";
+import { ModelSettings } from "./ModelSettings";
 // Keep the display API and worker on the same compatibility build. Embedded
 // TrueType fonts in PDF.js 5 require Math.sumPrecise in the worker.
 GlobalWorkerOptions.workerSrc = worker;
@@ -57,14 +67,55 @@ function Workspace({
   const [page, setPage] = useState(initial.page),
     [zoom, setZoom] = useState(initial.zoom),
     [rotation, setRotation] = useState(initial.rotation);
-  const [mode, setMode] = useState<Kind | "read">("read"),
+  const [mode, setMode] = useState<Mode>("read"),
     [panel, setPanel] = useState(true),
     [focus, setFocus] = useState<string | null>(null),
     [jump, setJump] = useState(0);
   const [state, setState] = useState(""),
     [error, setError] = useState(""),
     edits = useRef(0);
-  const selected = notes.find((n) => n.id === focus) ?? null;
+  const [tab, setTab] = useState<"notes" | "ai">("notes");
+  const [selection, setSelection] = useState<Anchor | null>(null);
+  const [aiAnchor, setAiAnchor] = useState<Anchor | null>(null);
+  const [sidebarWidth, setSidebarWidth] = useSavedSize(
+    "study-sidebar-width",
+    360,
+    280,
+    760,
+  );
+  const [windowWidth, setWindowWidth] = useState(window.innerWidth);
+  useEffect(() => {
+    const resize = () => setWindowWidth(window.innerWidth);
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, []);
+  const sidebarMax = Math.max(280, Math.min(760, windowWidth - 360));
+  const sideWidth = Math.min(sidebarWidth, sidebarMax);
+  const selected =
+    notes.find((n) => n.id === focus) ??
+    (aiAnchor
+      ? {
+          id: "ai-source",
+          doc: initial.id,
+          anchor: aiAnchor,
+          body: "",
+          created: "",
+        }
+      : null);
+  function ask(anchor: Anchor) {
+    setSelection(anchor);
+    setAiAnchor(anchor);
+    setFocus(null);
+    setTab("ai");
+    setPanel(true);
+  }
+  function aiLocate(anchor: Anchor) {
+    setAiAnchor(anchor);
+    setFocus(null);
+    setPage(anchor.page);
+    setJump((j) => j + 1);
+  }
+
   useEffect(() => {
     let closed = false,
       task: ReturnType<typeof getDocument> | undefined;
@@ -105,6 +156,7 @@ function Workspace({
       const note = await api.annotate(initial.id, anchor, "");
       setNotes((items) => [...items, note]);
       setFocus(note.id);
+      setTab("notes");
       setPanel(true);
       setState("已保存");
     } catch (e) {
@@ -152,17 +204,37 @@ function Workspace({
       </header>
       <section className="tools">
         <div className="tool-group">
-          {(["read", "highlight", "underline", "box", "ink"] as const).map(
-            (k) => (
-              <button
-                className={k === mode ? "active" : ""}
-                key={k}
-                onClick={() => setMode(k)}
-              >
-                {k === "read" ? "阅读" : labels[k]}
-              </button>
-            ),
-          )}
+          {(
+            [
+              "read",
+              "highlight",
+              "underline",
+              "box",
+              "ink",
+              "ask-text",
+              "ask-box",
+            ] as const
+          ).map((k) => (
+            <button
+              className={k === mode ? "active" : ""}
+              key={k}
+              onClick={() => {
+                setMode(k);
+                if (k.startsWith("ask")) {
+                  setTab("ai");
+                  setPanel(true);
+                }
+              }}
+            >
+              {k === "read"
+                ? "阅读"
+                : k === "ask-text"
+                  ? "选字提问"
+                  : k === "ask-box"
+                    ? "框图提问"
+                    : labels[k]}
+            </button>
+          ))}
         </div>
         <select
           aria-label="缩放"
@@ -187,7 +259,10 @@ function Workspace({
           {error} <button onClick={() => setError("")}>关闭</button>
         </div>
       )}
-      <div className="reader-body">
+      <div
+        className="reader-body"
+        style={{ "--sidebar-width": sideWidth + "px" } as React.CSSProperties}
+      >
         <section className="viewer">
           {pdf ? (
             <ReaderPage
@@ -197,10 +272,12 @@ function Workspace({
               zoom={zoom}
               rotation={rotation}
               mode={mode}
+              captureSelection={panel && tab === "ai"}
               notes={notes}
               focus={selected}
               jump={jump}
               save={add}
+              ask={ask}
               fail={setError}
             />
           ) : (
@@ -240,6 +317,45 @@ function Workspace({
           </footer>
         </section>
         {panel && (
+          <ResizeHandle
+            label="调整阅读区与侧栏宽度"
+            axis="x"
+            value={sideWidth}
+            min={280}
+            max={sidebarMax}
+            change={setSidebarWidth}
+          />
+        )}
+        {panel && (
+          <div className="side-tabs">
+            <button onClick={() => setTab("notes")}>笔记</button>
+            <button onClick={() => setTab("ai")}>AI 问答</button>
+          </div>
+        )}
+        {pdf && (
+          <div
+            className="ai-container"
+            style={{ display: panel && tab === "ai" ? "block" : "none" }}
+          >
+            <AiPanel
+              doc={initial.id}
+              pdf={pdf}
+              selection={selection}
+              page={page}
+              active={panel && tab === "ai"}
+              clear={() => setAiAnchor(null)}
+              locate={aiLocate}
+              saved={(note) =>
+                setNotes((items) =>
+                  items.some((n) => n.id === note.id)
+                    ? items
+                    : [...items, note],
+                )
+              }
+            />
+          </div>
+        )}
+        {panel && tab === "notes" && (
           <aside className="notes">
             <small>课件批注</small>
             <h2>我的笔记</h2>
@@ -258,6 +374,9 @@ function Workspace({
               >
                 <button className="anchor" onClick={() => locate(n)}>
                   第 {n.anchor.page} 页 · {labels[n.anchor.kind]} ↗
+                </button>
+                <button className="ask-note" onClick={() => ask(n.anchor)}>
+                  问 AI
                 </button>
                 {n.anchor.quote && <blockquote>{n.anchor.quote}</blockquote>}
                 {focus === n.id ? (
@@ -302,6 +421,7 @@ function Workspace({
   );
 }
 function App() {
+  const [showSettings, setShowSettings] = useState(false);
   const [docs, setDocs] = useState<Doc[]>([]),
     [doc, setDoc] = useState<Doc | null>(null),
     [filter, setFilter] = useState(""),
@@ -396,6 +516,7 @@ function App() {
               </button>
             ))}
             <div className="archives">
+              <button onClick={() => setShowSettings(true)}>AI 模型设置</button>
               <button disabled={!!busy} onClick={() => archive("backup")}>
                 导出资料库备份
               </button>
@@ -479,6 +600,7 @@ function App() {
           </div>
         </div>
       )}
+      {showSettings && <ModelSettings close={() => setShowSettings(false)} />}
       {importing && (
         <div className="veil">
           <form

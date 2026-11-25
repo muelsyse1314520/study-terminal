@@ -8,6 +8,7 @@ const { PDFDocument } = require("pdf-lib");
 const { Library, restoreBackup } = require("./library.cjs");
 const { convert } = require("./convert.cjs");
 
+let ai;
 let win,
   library,
   activeImport,
@@ -38,6 +39,7 @@ if (!app.requestSingleInstanceLock()) {
           return fn(...args);
         });
       }
+      ai = require("./ai-ipc.cjs").attachAI(handle, () => library, root);
       handle("list", () => library.list());
       handle("pdf", (id) => library.pdf(id));
       handle("notes", (id) => library.notes(id));
@@ -115,7 +117,8 @@ if (!app.requestSingleInstanceLock()) {
         }
       });
       handle("backup", async () => {
-        if (maintenance || activeImport) throw Error("请等待当前任务完成");
+        if (maintenance || activeImport || ai.running.size)
+          throw Error("请等待当前任务完成");
         maintenance = true;
         try {
           const out = await dialog.showSaveDialog(win, {
@@ -132,7 +135,8 @@ if (!app.requestSingleInstanceLock()) {
         }
       });
       handle("restore", async () => {
-        if (maintenance || activeImport) throw Error("请等待当前任务完成");
+        if (maintenance || activeImport || ai.running.size)
+          throw Error("请等待当前任务完成");
         maintenance = true;
         try {
           const chosen = await dialog.showOpenDialog(win, {
@@ -190,5 +194,8 @@ app.on("second-instance", () => {
   }
 });
 app.on("window-all-closed", () => app.quit());
-app.on("before-quit", () => activeImport?.abort());
+app.on("before-quit", () => {
+  activeImport?.abort();
+  ai?.cancelAll();
+});
 app.on("will-quit", () => library?.close());

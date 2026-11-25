@@ -5,14 +5,22 @@ import {
   type PageViewport,
 } from "pdfjs-dist/legacy/build/pdf.mjs";
 import "pdfjs-dist/web/pdf_viewer.css";
-import { type Anchor, type Kind, type Note, type Point } from "./types";
+import {
+  type Anchor,
+  type Kind,
+  type Note,
+  type Point,
+  type Mode,
+} from "./types";
 
 type Props = {
   pdf: PDFDocumentProxy;
   page: number;
   zoom: number;
   rotation: number;
-  mode: Kind | "read";
+  mode: Mode;
+  captureSelection: boolean;
+  ask: (anchor: Anchor) => void;
   notes: Note[];
   focus: Note | null;
   jump: number;
@@ -28,10 +36,12 @@ export function ReaderPage({
   zoom,
   rotation,
   mode,
+  captureSelection,
   notes,
   focus,
   jump,
   save,
+  ask,
   fail,
   navigate,
 }: Props) {
@@ -160,7 +170,10 @@ export function ReaderPage({
         viewport: vp,
       });
       await Promise.all([render.promise, textLayer.render()]);
-      if (!disposed) setTextReady(true);
+      if (!disposed) {
+        text.dataset.ready = "true";
+        setTextReady(true);
+      }
     })().catch((e) => {
       if (!disposed) fail(String(e));
     });
@@ -177,7 +190,8 @@ export function ReaderPage({
     if (!view || !target || target.page !== page || !textReady) return;
     let points = target.points;
     if (target.quote) {
-      const text = layers.current!.querySelector(".textLayer")!;
+      const text = layers.current?.querySelector<HTMLElement>(".textLayer");
+      if (!text || text.dataset.ready !== "true") return;
       const full = text.textContent || "",
         quote = target.quote;
       let offset = target.offset ?? -1;
@@ -253,7 +267,14 @@ export function ReaderPage({
     ) as Point;
   }
   function textSelection() {
-    if (!view || (mode !== "highlight" && mode !== "underline")) return;
+    if (
+      !view ||
+      (mode !== "highlight" &&
+        mode !== "underline" &&
+        mode !== "ask-text" &&
+        !(captureSelection && mode === "read"))
+    )
+      return;
     const sel = window.getSelection();
     if (!sel?.rangeCount || sel.isCollapsed) return;
     const range = sel.getRangeAt(0),
@@ -271,8 +292,8 @@ export function ReaderPage({
       if (rect.width > 0.5 && rect.height > 0.5)
         points.push(point(rect.left, rect.top), point(rect.right, rect.bottom));
     if (points.length)
-      save({
-        kind: mode,
+      (mode === "ask-text" || mode === "read" ? ask : save)({
+        kind: mode === "ask-text" || mode === "read" ? "highlight" : mode,
         page,
         points,
         quote,
@@ -341,7 +362,7 @@ export function ReaderPage({
       );
     });
   }
-  const draw = mode === "box" || mode === "ink";
+  const draw = mode === "box" || mode === "ask-box" || mode === "ink";
   return (
     <div className="paper-scroll" ref={scroller}>
       {review && (
@@ -351,6 +372,7 @@ export function ReaderPage({
       )}
       <div
         className="paper"
+        data-ready={textReady && !!view}
         ref={sheet}
         style={{ width: view?.width, height: view?.height }}
         onMouseUp={textSelection}
@@ -395,7 +417,7 @@ export function ReaderPage({
               if (!draw || !stroke.current.length) return;
               const p = point(e.clientX, e.clientY);
               stroke.current =
-                mode === "box"
+                mode === "box" || mode === "ask-box"
                   ? [stroke.current[0], p]
                   : [...stroke.current, p];
               setDrawing(stroke.current);
@@ -408,7 +430,7 @@ export function ReaderPage({
               if (!draw || !stroke.current.length) return;
               const last = point(e.clientX, e.clientY);
               const points =
-                mode === "box"
+                mode === "box" || mode === "ask-box"
                   ? [stroke.current[0], last]
                   : [...stroke.current, last];
               if (
@@ -417,12 +439,20 @@ export function ReaderPage({
                     Math.hypot(p[0] - points[0][0], p[1] - points[0][1]) > 1,
                 )
               )
-                save({ kind: mode, page, points, quote: "" });
+                (mode === "ask-box" ? ask : save)({
+                  kind: mode === "ask-box" ? "box" : (mode as Kind),
+                  page,
+                  points,
+                  quote: "",
+                });
               stroke.current = [];
               setDrawing([]);
             }}
           >
-            {notes
+            {(focus && !notes.some((n) => n.id === focus.id)
+              ? [...notes, focus]
+              : notes
+            )
               .filter(
                 (n) =>
                   n.anchor.page === page && !(n.id === focus?.id && review),
@@ -436,7 +466,13 @@ export function ReaderPage({
                   )}
                 </g>
               ))}
-            {draw && shape(mode, drawing, false)}
+            {draw &&
+              drawing.length > 0 &&
+              shape(
+                mode === "ask-box" ? "box" : (mode as Kind),
+                drawing,
+                false,
+              )}
           </svg>
         )}
       </div>

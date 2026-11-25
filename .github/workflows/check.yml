@@ -16,4 +16,7 @@ jobs:
       - run: npm run build
       - run: npm run prepare:office
       - run: node tests/desktop-smoke.cjs
+      - run: node tests/ai-desktop.cjs
+      - run: node tests/model-settings-desktop.cjs
+      - run: node tests/composer-desktop.cjs
       - run: npm exec -- electron-builder --win nsis --x64 --publish never

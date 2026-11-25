@@ -13,6 +13,23 @@ for (const method of [
   "cancel",
   "backup",
   "restore",
+  "modelGet",
+  "modelCatalog",
+  "modelDiscover",
+  "modelDescribe",
+  "modelChoices",
+  "modelSelect",
+  "modelSave",
+  "modelTest",
+  "indexPage",
+  "chatCreate",
+  "chatThreads",
+  "chatThread",
+  "chatTurns",
+  "chatPrepare",
+  "chatSend",
+  "chatCancel",
+  "chatNote",
 ]) {
   api[method] = (...args) => ipcRenderer.invoke(method, ...args);
 }

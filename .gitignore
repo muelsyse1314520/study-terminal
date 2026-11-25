@@ -18,6 +18,7 @@ backups/
 *.sqlite*
 *.db*
 *.studybackup
+model-settings.json*
 *.pptx
 *.pdf
 .env*

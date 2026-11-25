@@ -16,7 +16,17 @@ const schema = `
  PRAGMA application_id=1398035780;
  PRAGMA user_version=1;`;
 
+const aiSchema = `
+ CREATE TABLE ai_threads(id TEXT PRIMARY KEY, doc TEXT NOT NULL REFERENCES documents(id), anchor TEXT NOT NULL, image TEXT NOT NULL, created TEXT NOT NULL);
+ CREATE TABLE ai_turns(id TEXT PRIMARY KEY, thread TEXT NOT NULL REFERENCES ai_threads(id), question TEXT NOT NULL,
+  sources TEXT NOT NULL, answer TEXT NOT NULL DEFAULT '', citations TEXT NOT NULL DEFAULT '[]',
+  invalidCitations INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', created TEXT NOT NULL,
+  noteId TEXT REFERENCES notes(id) ON DELETE SET NULL);
+ CREATE VIRTUAL TABLE page_index USING fts5(doc UNINDEXED, page UNINDEXED, text, anchor UNINDEXED, tokenize='trigram');
+ PRAGMA user_version=2;`;
+
 function validAnchor(anchor, pages) {
+  if (!anchor || typeof anchor !== "object") return false;
   const { page, kind, points, quote } = anchor;
   return (
     Number.isInteger(page) &&
@@ -56,14 +66,30 @@ class Library {
     this.db = new DatabaseSync(this.file);
     try {
       this.db.exec("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON");
-      if (fresh) this.db.exec("BEGIN;" + schema + "COMMIT");
+      if (fresh) this.db.exec("BEGIN;" + schema + aiSchema + "COMMIT");
       if (
         this.db.prepare("PRAGMA application_id").get().application_id !==
           1398035780 ||
-        this.db.prepare("PRAGMA user_version").get().user_version !== 1
+        ![1, 2].includes(
+          this.db.prepare("PRAGMA user_version").get().user_version,
+        )
       )
         throw Error("资料库格式不受支持");
+      if (this.db.prepare("PRAGMA user_version").get().user_version === 1) {
+        const destination = this.file + ".v1-" + randomUUID() + ".studybackup";
+        // VACUUM INTO creates a consistent pre-migration snapshot including WAL data.
+        this.db.prepare("VACUUM INTO ?").run(destination);
+        try {
+          this.db.exec("BEGIN IMMEDIATE;" + aiSchema + "COMMIT");
+        } catch (error) {
+          this.db.exec("ROLLBACK");
+          throw error;
+        }
+      }
       this.db.exec("PRAGMA journal_mode=WAL");
+      this.db.exec(
+        "UPDATE ai_turns SET status='interrupted', error='上次请求中断，可重新提问' WHERE status='pending'",
+      );
     } catch (error) {
       this.db.close();
       throw error;
@@ -169,6 +195,198 @@ class Library {
   removeNote(id) {
     this.db.prepare("DELETE FROM notes WHERE id=?").run(id);
   }
+
+  indexPage(doc, page, blocks) {
+    const record = this.document(doc);
+    if (
+      !Number.isInteger(page) ||
+      page < 1 ||
+      page > record.pages ||
+      !Array.isArray(blocks) ||
+      blocks.length > 2000
+    )
+      throw Error("页面索引无效");
+    for (const b of blocks)
+      if (
+        typeof b.text !== "string" ||
+        b.text.length > 6000 ||
+        !validAnchor(b.anchor, record.pages) ||
+        b.anchor.page !== page
+      )
+        throw Error("页面内容无效");
+    this.db.exec("BEGIN");
+    try {
+      this.db
+        .prepare("DELETE FROM page_index WHERE doc=? AND page=?")
+        .run(doc, page);
+      const stmt = this.db.prepare(
+        "INSERT INTO page_index(doc,page,text,anchor) VALUES (?,?,?,?)",
+      );
+      for (const b of blocks)
+        stmt.run(doc, page, b.text, JSON.stringify(b.anchor));
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+  context(doc, page, question, scope) {
+    const nearby = this.db
+      .prepare(
+        "SELECT * FROM page_index WHERE doc=? AND page BETWEEN ? AND ? ORDER BY abs(page-?),rowid LIMIT 6",
+      )
+      .all(
+        doc,
+        scope === "page" ? page : Math.max(1, page - 1),
+        scope === "page" ? page : page + 1,
+        page,
+      );
+    let matches = [];
+    if (scope === "document") {
+      const words = question.match(/[\p{L}\p{N}]+/gu) || [];
+      const grams = [...(question.match(/\p{Script=Han}+/gu) || [])].flatMap(
+        (word) =>
+          Array.from({ length: Math.max(0, word.length - 1) }, (_, i) =>
+            word.slice(i, i + 2),
+          ),
+      );
+      const terms = [...new Set([...words, ...grams])].slice(0, 64);
+      const long = terms.filter((t) => t.length >= 3);
+      if (long.length)
+        matches = this.db
+          .prepare(
+            "SELECT * FROM page_index WHERE page_index MATCH ? AND doc=? ORDER BY rank LIMIT 5",
+          )
+          .all(
+            long.map((t) => '"' + t.replaceAll('"', '""') + '"').join(" OR "),
+            doc,
+          );
+      const short = terms.filter((t) => t.length < 3);
+      for (const word of short)
+        matches.push(
+          ...this.db
+            .prepare(
+              "SELECT * FROM page_index WHERE doc=? AND instr(text,?)>0 LIMIT 3",
+            )
+            .all(doc, word),
+        );
+    }
+    const found = new Set(),
+      result = [];
+    for (const row of [...nearby.slice(0, 2), ...matches, ...nearby.slice(2)]) {
+      const key = row.page + ":" + row.text;
+      if (found.has(key)) continue;
+      found.add(key);
+      result.push({ text: row.text, anchor: JSON.parse(row.anchor) });
+      if (result.length >= 8) break;
+    }
+    return result;
+  }
+  createThread(doc, anchor, image) {
+    const pages = this.document(doc).pages;
+    if (anchor !== null && !validAnchor(anchor, pages))
+      throw Error("请选择有效的课件内容");
+    if (
+      typeof image !== "string" ||
+      image.length > 6000000 ||
+      (image && !/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(image))
+    )
+      throw Error("截图格式无效");
+    if (!anchor && image) throw Error("截图需要关联课件选区");
+    if (anchor?.quote.length > 12000) throw Error("选中文字过长，请缩小选区");
+    const id = randomUUID(),
+      created = new Date().toISOString();
+    this.db
+      .prepare("INSERT INTO ai_threads VALUES (?,?,?,?,?)")
+      .run(id, doc, JSON.stringify(anchor), image, created);
+    return this.thread(id);
+  }
+  thread(id) {
+    const row = this.db.prepare("SELECT * FROM ai_threads WHERE id=?").get(id);
+    if (!row) throw Error("会话不存在");
+    return { ...row, anchor: JSON.parse(row.anchor) };
+  }
+  threads(doc) {
+    return this.db
+      .prepare(
+        "SELECT id,doc,anchor,created FROM ai_threads WHERE doc=? ORDER BY created DESC,rowid DESC",
+      )
+      .all(doc)
+      .map((r) => ({ ...r, anchor: JSON.parse(r.anchor) }));
+  }
+  turn(id) {
+    const row = this.db.prepare("SELECT * FROM ai_turns WHERE id=?").get(id);
+    return row
+      ? {
+          ...row,
+          sources: JSON.parse(row.sources),
+          citations: JSON.parse(row.citations),
+          invalidCitations: !!row.invalidCitations,
+        }
+      : null;
+  }
+  turns(thread) {
+    return this.db
+      .prepare("SELECT id FROM ai_turns WHERE thread=? ORDER BY created,rowid")
+      .all(thread)
+      .map((r) => this.turn(r.id));
+  }
+  beginTurn(p) {
+    this.thread(p.threadId);
+    this.db
+      .prepare(
+        "INSERT INTO ai_turns(id,thread,question,sources,status,created) VALUES (?,?,?,?,'pending',?)",
+      )
+      .run(
+        p.id,
+        p.threadId,
+        p.question,
+        JSON.stringify(p.sources),
+        new Date().toISOString(),
+      );
+  }
+  finishTurn(id, result) {
+    this.db
+      .prepare(
+        "UPDATE ai_turns SET answer=?,citations=?,invalidCitations=?,status=?,error=? WHERE id=?",
+      )
+      .run(
+        result.answer,
+        JSON.stringify(result.citations),
+        Number(result.invalidCitations),
+        result.status,
+        result.error,
+        id,
+      );
+  }
+  noteFromTurn(id) {
+    const turn = this.turn(id);
+    if (!turn || turn.status !== "complete")
+      throw Error("回答完成后才能保存为笔记");
+    const thread = this.thread(turn.thread);
+    if (turn.noteId)
+      return this.notes(thread.doc).find((n) => n.id === turn.noteId);
+    this.db.exec("BEGIN");
+    try {
+      const reference = turn.citations[0]?.anchor || thread.anchor;
+      if (!reference)
+        throw Error("这条自由问答没有课件位置，已保存在会话记录中");
+      const note = this.annotate(
+        thread.doc,
+        reference,
+        "问题：" + turn.question + "\n\n" + turn.answer,
+      );
+      this.db
+        .prepare("UPDATE ai_turns SET noteId=? WHERE id=?")
+        .run(note.id, id);
+      this.db.exec("COMMIT");
+      return note;
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+
   async exportBackup(destination) {
     const temporary = destination + "." + randomUUID() + ".tmp";
     try {
@@ -194,7 +412,7 @@ async function restoreBackup(source, directory) {
     const db = library.db;
     const reference = new DatabaseSync(":memory:");
     try {
-      reference.exec(schema);
+      reference.exec(schema + aiSchema);
       const signatures =
         "SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name";
       if (
@@ -226,6 +444,20 @@ async function restoreBackup(source, directory) {
         if (!validAnchor(note.anchor, doc.pages))
           throw Error("备份中的原文定位无效");
     }
+    for (const { id } of db.prepare("SELECT id FROM ai_threads").all()) {
+      const thread = library.thread(id);
+      if (
+        (thread.anchor !== null &&
+          !validAnchor(thread.anchor, library.document(thread.doc).pages)) ||
+        (!thread.anchor && thread.image)
+      )
+        throw Error("会话来源无效");
+      for (const turn of library.turns(id)) {
+        for (const source of [...turn.sources, ...turn.citations])
+          if (!validAnchor(source.anchor, library.document(thread.doc).pages))
+            throw Error("问答引用无效");
+      }
+    }
     return library;
   } catch (error) {
     library?.close();
@@ -233,6 +465,9 @@ async function restoreBackup(source, directory) {
       fs.rmSync(path.join(directory, "library.sqlite" + suffix), {
         force: true,
       });
+    for (const name of fs.readdirSync(directory))
+      if (/^library\.sqlite\.v1-[\da-f-]+\.studybackup$/.test(name))
+        fs.rmSync(path.join(directory, name));
     fs.rmdirSync(directory);
     throw error;
   }
