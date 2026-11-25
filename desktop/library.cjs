@@ -415,10 +415,20 @@ async function restoreBackup(source, directory) {
       reference.exec(schema + aiSchema);
       const signatures =
         "SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name";
-      if (
-        JSON.stringify(db.prepare(signatures).all()) !==
-        JSON.stringify(reference.prepare(signatures).all())
-      )
+      // SQLite preserves SQL line endings from file-based migration fixtures;
+      // JavaScript template literals normalize CRLF to LF. Keep every other
+      // character and schema object intact when comparing the two sources.
+      const signature = (database) =>
+        JSON.stringify(
+          database
+            .prepare(signatures)
+            .all()
+            .map((row) => ({
+              ...row,
+              sql: row.sql?.replace(/\r\n/g, "\n") ?? null,
+            })),
+        );
+      if (signature(db) !== signature(reference))
         throw Error("备份数据结构不匹配");
     } finally {
       reference.close();

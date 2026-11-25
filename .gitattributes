@@ -1,0 +1,6 @@
+# Keep text consistent between local development and Windows CI checkouts.
+* text=auto eol=lf
+*.pdf binary
+*.png binary
+*.jpg binary
+*.ico binary
