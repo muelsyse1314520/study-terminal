@@ -10,6 +10,7 @@ class LearningStore {
     return this.getLibrary().db;
   }
   transaction(fn) {
+    if (this.db.isTransaction) return fn();
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const out = fn();
@@ -472,6 +473,7 @@ class LearningStore {
       submit && (q.payload.type !== "short" || typeof self === "boolean");
     p.answers[questionId] = {
       value,
+      submittedAt: prior?.submittedAt || (submit ? now() : undefined),
       submitted: submit || !!prior?.submitted,
       graded,
       correct: graded
@@ -480,26 +482,21 @@ class LearningStore {
           : value === q.payload.answer
         : null,
     };
-    const status = p.questions.every((q) => p.answers[q.id]?.graded)
-      ? "complete"
-      : "active";
-    this.db
-      .prepare(
-        "UPDATE practice_sessions SET answers=?,status=?,updated=? WHERE id=?",
-      )
-      .run(json(p.answers), status, now(), id);
-    return this.practice(id);
+    return this.savePractice(p);
   }
   savePractice(p) {
-    const status = p.questions.every((q) => p.answers[q.id]?.graded)
-      ? "complete"
-      : "active";
-    this.db
-      .prepare(
-        "UPDATE practice_sessions SET answers=?,status=?,updated=? WHERE id=?",
-      )
-      .run(json(p.answers), status, now(), p.id);
-    return this.practice(p.id);
+    return this.transaction(() => {
+      const status = p.questions.every((q) => p.answers[q.id]?.graded)
+        ? "complete"
+        : "active";
+      this.db
+        .prepare(
+          "UPDATE practice_sessions SET answers=?,status=?,updated=? WHERE id=?",
+        )
+        .run(json(p.answers), status, now(), p.id);
+      require("./exercise-attempts.cjs").syncPractice(this.db, p);
+      return this.practice(p.id);
+    });
   }
   overrideAssessment(id, question, correct) {
     const p = this.practice(id),

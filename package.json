@@ -1,6 +1,6 @@
 {
   "name": "study-terminal",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Windows 本地课件阅读、AI 知识点总结与练习",
   "author": "Study Terminal contributors",
   "private": true,
@@ -25,6 +25,7 @@
     "remark-gfm": "4.0.1",
     "remark-math": "6.0.0",
     "remark-parse": "11.0.0",
+    "ts-fsrs": "6.0.1",
     "unified": "11.0.5"
   },
   "devDependencies": {

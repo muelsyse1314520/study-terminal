@@ -106,6 +106,7 @@ const { PDFDocument } = require("pdf-lib");
     w = await app.firstWindow();
     panel = w.locator(".learning-panel");
     w.on("pageerror", (e) => errors.push(e.message));
+    await w.getByRole("button", { name: "资料库", exact: true }).click();
     await w.getByRole("heading", { name: "全部资料" }).waitFor();
   }
   async function enter() {

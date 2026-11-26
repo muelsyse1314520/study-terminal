@@ -56,6 +56,7 @@ const fs = require("node:fs/promises"),
       timeout: 60000,
     });
     const w = await app.firstWindow();
+    await w.getByRole("button", { name: "资料库", exact: true }).click();
     await w.getByRole("heading", { name: "全部资料" }).waitFor();
     await w.getByRole("button", { name: "AI 模型设置" }).click();
     return w;

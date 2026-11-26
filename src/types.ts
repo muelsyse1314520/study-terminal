@@ -1,4 +1,5 @@
 import type { LearningAPI } from "./learning-types";
+import type { ReviewAPI } from "./review-types";
 export type Point = [number, number];
 export type Kind = "highlight" | "underline" | "box" | "ink";
 export type Mode = Kind | "read" | "ask-text" | "ask-box";
@@ -142,69 +143,72 @@ export const labels: Record<Kind, string> = {
 };
 declare global {
   interface Window {
-    study: LearningAPI & {
-      list(): Promise<Doc[]>;
-      pdf(id: string): Promise<Uint8Array>;
-      notes(id: string): Promise<Note[]>;
-      annotate(id: string, anchor: Anchor, body: string): Promise<Note>;
-      edit(id: string, body: string): Promise<void>;
-      remove(id: string): Promise<void>;
-      progress(
-        id: string,
-        page: number,
-        zoom: number,
-        rotation: number,
-      ): Promise<void>;
-      original(id: string): Promise<void>;
-      import(course: string): Promise<Doc | null>;
-      cancel(): Promise<void>;
-      backup(): Promise<boolean>;
-      restore(): Promise<boolean>;
-      modelGet(): Promise<ModelSettings>;
-      modelChoices(): Promise<ModelChoices>;
-      modelSelect(value: {
-        model: string;
-        reasoning: string;
-        revision: string;
-      }): Promise<{ settings: ModelSettings; revision: string }>;
-      modelCatalog(): Promise<ModelPreset[]>;
-      modelDiscover(value: ModelDraft): Promise<ModelInfo[]>;
-      modelDescribe(value: ModelDraft & { model: string }): Promise<ModelInfo>;
-      openWeb(url: string): Promise<void>;
-      modelSave(value: {
-        adapter?: string;
-        baseURL: string;
-        model: string;
-        key: string;
-        clearKey: boolean;
-        reasoning: string;
-      }): Promise<ModelSettings>;
-      modelTest(
-        kind: Capability,
-      ): Promise<{ ok: boolean; message: string; settings: ModelSettings }>;
-      indexPage(
-        doc: string,
-        page: number,
-        blocks: { text: string; anchor: Anchor }[],
-      ): Promise<void>;
-      chatCreate(
-        doc: string,
-        anchor: Anchor | null,
-        image: string,
-      ): Promise<ChatThread>;
-      chatThreads(doc: string): Promise<ChatThread[]>;
-      chatThread(id: string): Promise<ChatThread>;
-      chatTurns(id: string): Promise<Turn[]>;
-      chatPrepare(
-        thread: string,
-        question: string,
-        scope: string,
-        page?: number,
-        search?: boolean,
-      ): Promise<Preview>;
-      chatSend(id: string): Promise<Turn>;
-      chatCancel(id: string): Promise<void>;
-      chatNote(id: string): Promise<Note>;
-    };
+    study: LearningAPI &
+      ReviewAPI & {
+        list(): Promise<Doc[]>;
+        pdf(id: string): Promise<Uint8Array>;
+        notes(id: string): Promise<Note[]>;
+        annotate(id: string, anchor: Anchor, body: string): Promise<Note>;
+        edit(id: string, body: string): Promise<void>;
+        remove(id: string): Promise<void>;
+        progress(
+          id: string,
+          page: number,
+          zoom: number,
+          rotation: number,
+        ): Promise<void>;
+        original(id: string): Promise<void>;
+        import(course: string): Promise<Doc | null>;
+        cancel(): Promise<void>;
+        backup(): Promise<boolean>;
+        restore(): Promise<boolean>;
+        modelGet(): Promise<ModelSettings>;
+        modelChoices(): Promise<ModelChoices>;
+        modelSelect(value: {
+          model: string;
+          reasoning: string;
+          revision: string;
+        }): Promise<{ settings: ModelSettings; revision: string }>;
+        modelCatalog(): Promise<ModelPreset[]>;
+        modelDiscover(value: ModelDraft): Promise<ModelInfo[]>;
+        modelDescribe(
+          value: ModelDraft & { model: string },
+        ): Promise<ModelInfo>;
+        openWeb(url: string): Promise<void>;
+        modelSave(value: {
+          adapter?: string;
+          baseURL: string;
+          model: string;
+          key: string;
+          clearKey: boolean;
+          reasoning: string;
+        }): Promise<ModelSettings>;
+        modelTest(
+          kind: Capability,
+        ): Promise<{ ok: boolean; message: string; settings: ModelSettings }>;
+        indexPage(
+          doc: string,
+          page: number,
+          blocks: { text: string; anchor: Anchor }[],
+        ): Promise<void>;
+        chatCreate(
+          doc: string,
+          anchor: Anchor | null,
+          image: string,
+        ): Promise<ChatThread>;
+        chatThreads(doc: string): Promise<ChatThread[]>;
+        chatThread(id: string): Promise<ChatThread>;
+        chatTurns(id: string): Promise<Turn[]>;
+        chatPrepare(
+          thread: string,
+          question: string,
+          scope: string,
+          page?: number,
+          search?: boolean,
+        ): Promise<Preview>;
+        chatSend(id: string): Promise<Turn>;
+        chatCancel(id: string): Promise<void>;
+        chatNote(id: string): Promise<Note>;
+      };
   }
 }

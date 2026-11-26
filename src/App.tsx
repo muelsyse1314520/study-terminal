@@ -18,9 +18,12 @@ import {
 import "./style.css";
 import { ExportDocument } from "./ExportDocument";
 import { LearningPanel } from "./LearningPanel";
-import { AiPanel } from "./AiPanel";
+import { AiPanel, clearChatDrafts } from "./AiPanel";
 import { ResizeHandle, useSavedSize } from "./ResizeHandle";
 import { ModelSettings } from "./ModelSettings";
+import { ReviewCenter } from "./ReviewCenter";
+import { QuestionComposer, openStudyQuestion } from "./StudyQuestions";
+type ReaderRequest = { key: number; anchor?: Anchor; text?: string };
 // Keep the display API and worker on the same compatibility build. Embedded
 // TrueType fonts require the matching compatibility polyfills in the worker.
 GlobalWorkerOptions.workerSrc = worker;
@@ -59,10 +62,16 @@ function Workspace({
   initial,
   home,
   notify,
+  request,
+  visible = true,
+  homeLabel = "‹ 资料库",
 }: {
   initial: Doc;
   home: () => void;
   notify: (s: string) => void;
+  request?: ReaderRequest;
+  visible?: boolean;
+  homeLabel?: string;
 }) {
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null),
     [notes, setNotes] = useState<Note[]>([]);
@@ -147,6 +156,15 @@ function Workspace({
     setPage(anchor.page);
     setJump((j) => j + 1);
   }
+  useEffect(() => {
+    if (!request) return;
+    setView("read");
+    if (request.anchor) aiLocate(request.anchor);
+    if (request.text) {
+      setTab("ai");
+      setPanel(true);
+    }
+  }, [request?.key]);
 
   useEffect(() => {
     let closed = false,
@@ -220,7 +238,7 @@ function Workspace({
   return (
     <main className="reader">
       <header className="reader-head">
-        <button onClick={home}>‹ 资料库</button>
+        <button onClick={home}>{homeLabel}</button>
         <div>
           <small>{initial.course}</small>
           <strong>{stem(initial.name)}</strong>
@@ -316,6 +334,22 @@ function Workspace({
           title="取消临时引用高光和阅读器文字选区（Esc）"
         >
           取消定位
+        </button>
+        <button
+          disabled={!selected?.anchor}
+          onClick={() =>
+            selected &&
+            openStudyQuestion({
+              title: selected.anchor.quote.slice(0, 100) || "这处内容还不理解",
+              source: {
+                kind: "selection",
+                doc: initial.id,
+                anchor: selected.anchor,
+              },
+            })
+          }
+        >
+          记录本处疑问
         </button>
         <button className="right" onClick={() => setPanel(!panel)}>
           笔记 {notes.length}
@@ -418,7 +452,9 @@ function Workspace({
                 pdf={pdf}
                 selection={selection}
                 page={page}
-                active={view === "read" && panel && tab === "ai"}
+                active={visible && view === "read" && panel && tab === "ai"}
+                readerVisible={visible}
+                seed={request}
                 clear={() => setAiAnchor(null)}
                 locate={aiLocate}
                 saved={(note) =>
@@ -453,6 +489,19 @@ function Workspace({
                   </button>
                   <button className="ask-note" onClick={() => ask(n.anchor)}>
                     问 AI
+                  </button>
+                  <button
+                    onClick={() =>
+                      openStudyQuestion({
+                        title:
+                          n.body.slice(0, 100) ||
+                          n.anchor.quote.slice(0, 100) ||
+                          "这处内容还不理解",
+                        source: { kind: "note", id: n.id },
+                      })
+                    }
+                  >
+                    记录疑问
                   </button>
                   {n.anchor.quote && <blockquote>{n.anchor.quote}</blockquote>}
                   {focus === n.id ? (
@@ -510,6 +559,12 @@ function Workspace({
 }
 function App() {
   const [showSettings, setShowSettings] = useState(false);
+  const [section, setSection] = useState<"today" | "library" | "review">(
+      "today",
+    ),
+    [readerOpen, setReaderOpen] = useState(false),
+    [request, setRequest] = useState<ReaderRequest>(),
+    [libraryGeneration, setLibraryGeneration] = useState(0);
   const [docs, setDocs] = useState<Doc[]>([]),
     [doc, setDoc] = useState<Doc | null>(null),
     [filter, setFilter] = useState(""),
@@ -531,6 +586,9 @@ function App() {
       if (added) {
         await load();
         setDoc(added);
+        setReaderOpen(true);
+        setSection("library");
+        setRequest(undefined);
       }
     } catch (e) {
       setMessage(String(e));
@@ -543,6 +601,11 @@ function App() {
     try {
       if (await api[action]()) {
         if (action === "restore") {
+          clearChatDrafts();
+          setDoc(null);
+          setReaderOpen(false);
+          setRequest(undefined);
+          setLibraryGeneration((n) => n + 1);
           setFilter("");
           setQuery("");
           await load();
@@ -566,128 +629,195 @@ function App() {
     setCourse(filter);
     setImporting(true);
   };
+  function openDocument(id: string, anchor?: Anchor, text?: string) {
+    const target = docs.find((d) => d.id === id);
+    if (!target) {
+      setMessage("来源课件已不可用，原有学习记录仍保留");
+      return;
+    }
+    setDoc(target);
+    setReaderOpen(true);
+    setRequest({ key: Date.now(), anchor, text });
+  }
   return (
     <>
-      {doc ? (
-        <Workspace
-          key={doc.id}
-          initial={doc}
-          home={() => {
-            setDoc(null);
-            load().catch((e) => setMessage(String(e)));
-          }}
-          notify={setMessage}
-        />
-      ) : (
-        <div className="library">
-          <nav>
-            <div className="brand">
-              <Book />
-              学习终端
-            </div>
-            <div className="nav-title">我的空间</div>
-            <button
-              className={!filter ? "nav-item chosen" : "nav-item"}
-              onClick={() => setFilter("")}
-            >
-              ▤　全部资料 <span>{docs.length}</span>
-            </button>
-            <div className="nav-title">课程</div>
-            {courses.map((c) => (
-              <button
-                className={filter === c ? "nav-item chosen" : "nav-item"}
-                key={c}
-                onClick={() => setFilter(c)}
-              >
-                {c}
-                <span>{docs.filter((d) => d.course === c).length}</span>
-              </button>
-            ))}
-            <div className="archives">
-              <button onClick={() => setShowSettings(true)}>AI 模型设置</button>
-              <button disabled={!!busy} onClick={() => archive("backup")}>
-                导出资料库备份
-              </button>
-              <button disabled={!!busy} onClick={() => archive("restore")}>
-                从备份恢复
-              </button>
-            </div>
-          </nav>
-          <div className="library-main">
-            <header className="heading">
-              <div>
-                <small>个人资料库</small>
-                <h1>{filter || "全部资料"}</h1>
-              </div>
-              <button
-                className="primary"
-                disabled={!!busy}
-                onClick={openImport}
-              >
-                ＋ 导入课件
-              </button>
-            </header>
-            {recent && !filter && (
-              <section className="recent">
-                <Book large />
-                <div>
-                  <small>继续上次阅读</small>
-                  <h2>{stem(recent.name)}</h2>
-                  <p>
-                    {recent.course}　·　第 {recent.page} / {recent.pages} 页
-                  </p>
-                </div>
-                <button onClick={() => setDoc(recent)}>继续阅读 →</button>
-              </section>
-            )}
-            <div className="section-title">
-              <h2>
-                课件 <em>{visible.length}</em>
-              </h2>
-              <input
-                aria-label="搜索课件"
-                placeholder="按文件名搜索"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            </div>
-            {!visible.length ? (
-              <section className="empty-library">
-                <Book large />
-                <h2>{docs.length ? "没有匹配的课件" : "导入第一份课件"}</h2>
-                <p>
-                  {docs.length
-                    ? "调整课程或搜索词后再试。"
-                    : "支持 PDF 和 PowerPoint (.pptx)，导入后即可离线阅读与批注。"}
-                </p>
-                {!docs.length && (
-                  <button disabled={!!busy} onClick={openImport}>
-                    选择本地文件
-                  </button>
-                )}
-              </section>
-            ) : (
-              <div className="doc-list">
-                {visible.map((d) => (
-                  <button className="doc" key={d.id} onClick={() => setDoc(d)}>
-                    <span className="file-type">
-                      {d.name.toLowerCase().endsWith("pptx") ? "PPTX" : "PDF"}
-                    </span>
-                    <div>
-                      <strong>{stem(d.name)}</strong>
-                      <p>
-                        {d.course}　·　{d.pages} 页　·　导入于{" "}
-                        {new Date(d.created).toLocaleString("zh-CN")}
-                      </p>
-                    </div>
-                    <span className="doc-page">第 {d.page} 页 ›</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+      {doc && (
+        <div style={{ display: readerOpen ? undefined : "none" }}>
+          <Workspace
+            key={doc.id}
+            initial={doc}
+            home={() => {
+              setReaderOpen(false);
+              load().catch((e) => setMessage(String(e)));
+            }}
+            notify={setMessage}
+            request={request}
+            visible={readerOpen}
+            homeLabel={
+              section === "review"
+                ? "‹ 返回复习"
+                : section === "today"
+                  ? "‹ 返回今日学习"
+                  : "‹ 资料库"
+            }
+          />
         </div>
       )}
+      <div
+        className="library"
+        style={{ display: readerOpen ? "none" : undefined }}
+      >
+        <nav className="study-global-nav">
+          <div className="brand">
+            <Book />
+            学习终端
+          </div>
+          <div className="nav-title">我的空间</div>
+          <button
+            className={section === "today" ? "nav-item chosen" : "nav-item"}
+            onClick={() => setSection("today")}
+          >
+            今日学习
+          </button>
+          <button
+            className={section === "library" ? "nav-item chosen" : "nav-item"}
+            onClick={() => setSection("library")}
+          >
+            资料库
+          </button>
+          <button
+            className={section === "review" ? "nav-item chosen" : "nav-item"}
+            onClick={() => setSection("review")}
+          >
+            复习中心
+          </button>
+          {section === "library" && (
+            <>
+              <button
+                className={!filter ? "nav-item chosen" : "nav-item"}
+                onClick={() => setFilter("")}
+              >
+                ▤　全部资料 <span>{docs.length}</span>
+              </button>
+              <div className="nav-title">课程</div>
+              {courses.map((c) => (
+                <button
+                  className={filter === c ? "nav-item chosen" : "nav-item"}
+                  key={c}
+                  onClick={() => setFilter(c)}
+                >
+                  {c}
+                  <span>{docs.filter((d) => d.course === c).length}</span>
+                </button>
+              ))}
+            </>
+          )}
+          <div className="archives">
+            <button onClick={() => setShowSettings(true)}>AI 模型设置</button>
+            <button disabled={!!busy} onClick={() => archive("backup")}>
+              导出资料库备份
+            </button>
+            <button disabled={!!busy} onClick={() => archive("restore")}>
+              从备份恢复
+            </button>
+          </div>
+        </nav>
+        <div
+          className="library-main"
+          style={{ display: section === "library" ? undefined : "none" }}
+        >
+          <header className="heading">
+            <div>
+              <small>个人资料库</small>
+              <h1>{filter || "全部资料"}</h1>
+            </div>
+            <button className="primary" disabled={!!busy} onClick={openImport}>
+              ＋ 导入课件
+            </button>
+          </header>
+          {recent && !filter && (
+            <section className="recent">
+              <Book large />
+              <div>
+                <small>继续上次阅读</small>
+                <h2>{stem(recent.name)}</h2>
+                <p>
+                  {recent.course}　·　第 {recent.page} / {recent.pages} 页
+                </p>
+              </div>
+              <button onClick={() => openDocument(recent.id)}>
+                继续阅读 →
+              </button>
+            </section>
+          )}
+          <div className="section-title">
+            <h2>
+              课件 <em>{visible.length}</em>
+            </h2>
+            <input
+              aria-label="搜索课件"
+              placeholder="按文件名搜索"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+          {!visible.length ? (
+            <section className="empty-library">
+              <Book large />
+              <h2>{docs.length ? "没有匹配的课件" : "导入第一份课件"}</h2>
+              <p>
+                {docs.length
+                  ? "调整课程或搜索词后再试。"
+                  : "支持 PDF 和 PowerPoint (.pptx)，导入后即可离线阅读与批注。"}
+              </p>
+              {!docs.length && (
+                <button disabled={!!busy} onClick={openImport}>
+                  选择本地文件
+                </button>
+              )}
+            </section>
+          ) : (
+            <div className="doc-list">
+              {visible.map((d) => (
+                <button
+                  className="doc"
+                  key={d.id}
+                  onClick={() => openDocument(d.id)}
+                >
+                  <span className="file-type">
+                    {d.name.toLowerCase().endsWith("pptx") ? "PPTX" : "PDF"}
+                  </span>
+                  <div>
+                    <strong>{stem(d.name)}</strong>
+                    <p>
+                      {d.course}　·　{d.pages} 页　·　导入于{" "}
+                      {new Date(d.created).toLocaleString("zh-CN")}
+                    </p>
+                  </div>
+                  <span className="doc-page">第 {d.page} 页 ›</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <div
+          style={{
+            display: section === "library" ? "none" : undefined,
+            minWidth: 0,
+          }}
+        >
+          <ReviewCenter
+            key={libraryGeneration}
+            today={section === "today"}
+            active={!readerOpen && section !== "library"}
+            docs={docs}
+            locate={openDocument}
+            library={() => setSection("library")}
+            onReview={() => setSection("review")}
+          />
+        </div>
+      </div>
+      <QuestionComposer notify={setMessage} />
       {showSettings && <ModelSettings close={() => setShowSettings(false)} />}
       {importing && (
         <div className="veil">

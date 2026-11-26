@@ -88,6 +88,7 @@ const { PDFDocument } = require("pdf-lib");
     });
     const w = await app.firstWindow();
     w.on("pageerror", (e) => console.error(e.message));
+    await w.getByRole("button", { name: "资料库", exact: true }).click();
     await w.getByRole("heading", { name: "全部资料" }).waitFor();
     return w;
   }

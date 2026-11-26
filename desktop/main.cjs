@@ -8,7 +8,7 @@ const { PDFDocument } = require("pdf-lib");
 const { Library, restoreBackup } = require("./library.cjs");
 const { convert } = require("./convert.cjs");
 
-let ai, learning;
+let ai, learning, review;
 let win,
   library,
   activeImport,
@@ -20,6 +20,7 @@ if (!app.requestSingleInstanceLock()) {
   app
     .whenReady()
     .then(async () => {
+      await require("./review-scheduler.cjs").initialize();
       const root = app.getPath("userData");
       const pointer = path.join(root, "active-library");
       const libraries = path.join(root, "libraries");
@@ -41,6 +42,12 @@ if (!app.requestSingleInstanceLock()) {
       }
       ai = require("./ai-ipc.cjs").attachAI(handle, () => library, root);
       learning = require("./learning-ipc.cjs").attachLearning(
+        handle,
+        () => library,
+        ai.settings,
+        () => !maintenance && !activeImport,
+      );
+      review = require("./review-ipc.cjs").attachReview(
         handle,
         () => library,
         ai.settings,
@@ -134,7 +141,8 @@ if (!app.requestSingleInstanceLock()) {
           activeImport ||
           ai.running.size ||
           learning.running.size ||
-          learning.assessments.running.size
+          learning.assessments.running.size ||
+          review.assessments.running.size
         )
           throw Error("请等待当前任务完成");
         maintenance = true;
@@ -158,7 +166,8 @@ if (!app.requestSingleInstanceLock()) {
           activeImport ||
           ai.running.size ||
           learning.running.size ||
-          learning.assessments.running.size
+          learning.assessments.running.size ||
+          review.assessments.running.size
         )
           throw Error("请等待当前任务完成");
         maintenance = true;
@@ -222,5 +231,6 @@ app.on("before-quit", () => {
   activeImport?.abort();
   ai?.cancelAll();
   learning?.cancelAll();
+  review?.cancelAll();
 });
 app.on("will-quit", () => library?.close());

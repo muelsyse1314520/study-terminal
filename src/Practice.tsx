@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { Anchor } from "./types";
 import type { PracticeSession, Question } from "./learning-types";
+import { QuestionInput } from "./QuestionInput";
+import { ReviewActions } from "./ReviewActions";
 import {
   LearningText,
   Sources,
@@ -197,53 +199,16 @@ export function Practice({
               题 · 修订 {item.revision}
             </small>
             <LearningText item={item} locate={locate} text={q.prompt} />
-            <fieldset disabled={busy || !!a?.submitted}>
-              <legend>你的答案</legend>
-              {q.type === "short" ? (
-                <textarea
-                  aria-label="简答作答"
-                  value={value}
-                  onChange={(e) => {
-                    setDrafts((d) => ({ ...d, [item.id]: e.target.value }));
-                    void save(e.target.value, false);
-                  }}
-                />
-              ) : (
-                (q.type === "single" ? q.options : ["正确", "错误"]).map(
-                  (text, i) => {
-                    const v =
-                      q.type === "single"
-                        ? String(i)
-                        : i === 0
-                          ? "true"
-                          : "false";
-                    return (
-                      <label className="answer-choice" key={v}>
-                        <input
-                          type="radio"
-                          name={"answer-" + item.id}
-                          value={v}
-                          checked={value === v}
-                          onChange={() => {
-                            setDrafts((d) => ({ ...d, [item.id]: v }));
-                            void save(v, false);
-                          }}
-                        />
-                        <LearningText
-                          item={item}
-                          locate={locate}
-                          text={
-                            (q.type === "single"
-                              ? String.fromCharCode(65 + i) + ". "
-                              : "") + text
-                          }
-                        />
-                      </label>
-                    );
-                  },
-                )
-              )}
-            </fieldset>
+            <QuestionInput
+              item={item}
+              value={value}
+              disabled={busy || !!a?.submitted}
+              locate={locate}
+              onChange={(value) => {
+                setDrafts((d) => ({ ...d, [item.id]: value }));
+                void save(value, false);
+              }}
+            />
             {!a?.submitted && (
               <button
                 className="primary"
@@ -296,6 +261,7 @@ export function Practice({
                   text={q.explanation}
                 />
                 <Sources item={item} locate={locate} />
+                <ReviewActions item={item} refreshKey={String(a.correct)} />
                 {a.assessment?.status === "complete" && (
                   <div className="ai-assessment">
                     <small>

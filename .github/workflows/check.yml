@@ -21,4 +21,5 @@ jobs:
       - run: node tests/composer-desktop.cjs
       - run: node tests/learning-desktop.cjs
       - run: node tests/agent-desktop.cjs
+      - run: node tests/review-desktop.cjs
       - run: npm exec -- electron-builder --win nsis --x64 --publish never

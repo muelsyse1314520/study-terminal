@@ -77,8 +77,8 @@ function validAssessment(a, type) {
   return true;
 }
 class Assessments {
-  constructor(getLibrary, settings, call = completion) {
-    this.store = new LearningStore(getLibrary);
+  constructor(getLibrary, settings, call = completion, store = null) {
+    this.store = store || new LearningStore(getLibrary);
     this.settings = settings;
     this.call = call;
     this.running = new Map();

@@ -7,6 +7,20 @@ import { AnswerContent } from "./AnswerContent";
 import { ResizeHandle, useSavedSize } from "./ResizeHandle";
 import "./chat.css";
 import { AgentEvidence } from "./AgentEvidence";
+import { openStudyQuestion } from "./StudyQuestions";
+import { mergeQuestionSeed, QUESTION_LIMIT } from "./chat-drafts";
+
+type Draft = {
+  question: string;
+  scope: string;
+  search: boolean;
+  threadId: string;
+  seedKey?: number;
+};
+const drafts = new Map<string, Draft>();
+export function clearChatDrafts() {
+  drafts.clear();
+}
 
 type Props = {
   doc: string;
@@ -14,9 +28,11 @@ type Props = {
   selection: Anchor | null;
   page: number;
   active: boolean;
+  readerVisible: boolean;
   locate: (anchor: Anchor) => void;
   saved: (note: Note) => void;
   clear: () => void;
+  seed?: { key: number; text?: string };
 };
 export function AiPanel({
   doc,
@@ -24,16 +40,21 @@ export function AiPanel({
   selection,
   page,
   active,
+  readerVisible,
   locate,
   saved,
   clear,
+  seed,
 }: Props) {
+  const savedDraft = useRef(drafts.get(doc));
+  const seedKey = useRef(savedDraft.current?.seedKey);
   const [threads, setThreads] = useState<ChatThread[]>([]),
     [thread, setThread] = useState<ChatThread | null>(null),
     [turns, setTurns] = useState<Turn[]>([]);
-  const [question, setQuestion] = useState(""),
-    [scope, setScope] = useState("free"),
-    [search, setSearch] = useState(false);
+  const [question, setQuestion] = useState(savedDraft.current?.question || ""),
+    [scope, setScope] = useState(savedDraft.current?.scope || "free"),
+    [search, setSearch] = useState(savedDraft.current?.search || false),
+    [seedNotice, setSeedNotice] = useState("");
   const [busy, setBusy] = useState(""),
     [error, setError] = useState(""),
     [index, setIndex] = useState(0),
@@ -51,6 +72,36 @@ export function AiPanel({
     stickToBottom = useRef(true);
   const draftVersion = useRef(0);
   const sending = useRef(false);
+  useEffect(() => {
+    if (!seed?.text || seedKey.current === seed.key) return;
+    seedKey.current = seed.key;
+    generation.current++;
+    cancelCurrent();
+    activeThread.current = "";
+    setThread(null);
+    setTurns([]);
+    setPending("");
+    setScope("free");
+    const merged = mergeQuestionSeed(question, seed.text);
+    setQuestion(merged.question);
+    setSeedNotice(
+      merged.truncated
+        ? "已保留原草稿，并按输入上限截取附加内容；发送前可编辑。"
+        : "",
+    );
+    draftVersion.current++;
+    setBusy("");
+    setError("");
+  }, [seed?.key]);
+  useEffect(() => {
+    drafts.set(doc, {
+      question,
+      scope,
+      search,
+      threadId: thread?.id || "",
+      seedKey: seedKey.current,
+    });
+  }, [doc, question, scope, search, thread]);
   const [inputHeight, setInputHeight] = useSavedSize(
     "study-input-height",
     82,
@@ -64,8 +115,18 @@ export function AiPanel({
     setRunning("");
   }
   useEffect(() => {
+    if (readerVisible) return;
+    generation.current++;
+    cancelCurrent();
+    setBusy("");
+    setPending("");
+  }, [readerVisible]);
+  useEffect(() => {
     mounted.current = true;
     let stopped = false;
+    const cached = savedDraft.current;
+    if (cached?.threadId && (!seed?.text || cached.seedKey === seed.key))
+      void open(cached.threadId, true);
     window.study
       .chatThreads(doc)
       .then((rows) => {
@@ -141,7 +202,7 @@ export function AiPanel({
         if (current === generation.current && mounted.current) setBusy("");
       });
   }, [selection, doc, pdf]);
-  async function open(id: string) {
+  async function open(id: string, keepDraft = false) {
     const current = ++generation.current,
       draft = draftVersion.current;
     setError("");
@@ -157,9 +218,10 @@ export function AiPanel({
       setThread(next);
       setTurns(rows);
       setPending("");
-      if (draft === draftVersion.current) setQuestion("");
+      if (!keepDraft && draft === draftVersion.current) setQuestion("");
       const previous = rows.filter((t) => t.status === "complete").at(-1);
-      setScope(next.anchor || previous?.sources.length ? "page" : "free");
+      if (!keepDraft)
+        setScope(next.anchor || previous?.sources.length ? "page" : "free");
     } catch (e) {
       if (current === generation.current && mounted.current)
         setError(String(e));
@@ -309,6 +371,16 @@ export function AiPanel({
             {turns.map((turn) => (
               <article className="chat-turn" key={turn.id}>
                 <p className="question">{turn.question}</p>
+                <button
+                  onClick={() =>
+                    openStudyQuestion({
+                      title: turn.question.slice(0, 300),
+                      source: { kind: "turn", id: turn.id },
+                    })
+                  }
+                >
+                  记录疑问
+                </button>
                 {turn.status === "complete" ? (
                   <>
                     <AnswerContent turn={turn} locate={locate} />
@@ -414,7 +486,7 @@ export function AiPanel({
           style={{ height: `min(${inputHeight}px, 22vh)` }}
           value={question}
           disabled={!!running}
-          maxLength={4000}
+          maxLength={QUESTION_LIMIT}
           onChange={(e) => {
             draftVersion.current++;
             setQuestion(e.target.value);
@@ -458,8 +530,17 @@ export function AiPanel({
               课件相关内容
             </option>
           </select>
-          <label className="search-toggle" title="按需使用当前模型服务的联网搜索">
-            <input aria-label="联网搜索" type="checkbox" checked={search} disabled={blocked} onChange={e=>setSearch(e.target.checked)}/>
+          <label
+            className="search-toggle"
+            title="按需使用当前模型服务的联网搜索"
+          >
+            <input
+              aria-label="联网搜索"
+              type="checkbox"
+              checked={search}
+              disabled={blocked}
+              onChange={(e) => setSearch(e.target.checked)}
+            />
             联网搜索
           </label>
           {running ? (
@@ -499,6 +580,7 @@ export function AiPanel({
             {error}
           </p>
         )}
+        {seedNotice && <p className="muted">{seedNotice}</p>}
       </section>
     </aside>
   );

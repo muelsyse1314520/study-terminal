@@ -114,6 +114,7 @@ const { PDFDocument } = require("pdf-lib");
       pageErrors.push(e.message);
       console.error("PAGE ERROR", e.message);
     });
+    await w.getByRole("button", { name: "资料库", exact: true }).click();
     await w.getByRole("heading", { name: "全部资料" }).waitFor();
     await app.evaluate(({ dialog }, file) => {
       dialog.showOpenDialog = async () => ({

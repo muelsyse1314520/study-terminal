@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { WebSources } from "./AgentEvidence";
 import { AnswerContent } from "./AnswerContent";
+import { ReviewActions } from "./ReviewActions";
 import type { Anchor } from "./types";
 import type {
   LearningItem,
@@ -281,6 +282,7 @@ export function LearningCard({
             </details>
           )}
           <Sources item={item} locate={locate} />
+          <ReviewActions item={item} />
           <div className="learning-actions">
             <button
               disabled={busy}

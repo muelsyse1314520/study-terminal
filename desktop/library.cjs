@@ -4,6 +4,7 @@ const path = require("node:path");
 const { randomUUID, createHash } = require("node:crypto");
 
 const { learningSchema } = require("./learning-schema.cjs");
+const { reviewSchema } = require("./review-schema.cjs");
 const runSchema = `ALTER TABLE ai_turns ADD COLUMN run TEXT NOT NULL DEFAULT '{}'; PRAGMA user_version=4;`;
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const schema = `
@@ -70,18 +71,24 @@ class Library {
       this.db.exec("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON");
       if (fresh)
         this.db.exec(
-          "BEGIN;" + schema + aiSchema + learningSchema + runSchema + "COMMIT",
+          "BEGIN;" +
+            schema +
+            aiSchema +
+            learningSchema +
+            runSchema +
+            reviewSchema +
+            "COMMIT",
         );
       if (
         this.db.prepare("PRAGMA application_id").get().application_id !==
           1398035780 ||
-        ![1, 2, 3, 4].includes(
+        ![1, 2, 3, 4, 5].includes(
           this.db.prepare("PRAGMA user_version").get().user_version,
         )
       )
         throw Error("资料库格式不受支持");
       const version = this.db.prepare("PRAGMA user_version").get().user_version;
-      if (version < 4) {
+      if (version < 5) {
         this.db
           .prepare("VACUUM INTO ?")
           .run(
@@ -92,9 +99,11 @@ class Library {
             "BEGIN IMMEDIATE;" +
               (version === 1 ? aiSchema : "") +
               (version < 3 ? learningSchema : "") +
-              runSchema +
-              "COMMIT",
+              (version < 4 ? runSchema : "") +
+              reviewSchema,
           );
+          require("./exercise-attempts.cjs").importHistory(this.db);
+          this.db.exec("COMMIT");
         } catch (error) {
           this.db.exec("ROLLBACK");
           throw error;
@@ -104,6 +113,7 @@ class Library {
         "UPDATE learning_jobs SET status='paused',error='上次生成中断，可以继续' WHERE status='running'",
       );
       require("./assessment.cjs").recoverAssessments(this.db);
+      require("./review-session.cjs").recoverReview(this.db);
       this.db.exec("PRAGMA journal_mode=WAL");
       this.db.exec(
         "UPDATE ai_turns SET status='interrupted', error='上次请求中断，可重新提问' WHERE status='pending'",
@@ -432,7 +442,9 @@ async function restoreBackup(source, directory) {
     const db = library.db;
     const reference = new DatabaseSync(":memory:");
     try {
-      reference.exec(schema + aiSchema + learningSchema + runSchema);
+      reference.exec(
+        schema + aiSchema + learningSchema + runSchema + reviewSchema,
+      );
       const signatures =
         "SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name";
       // SQLite preserves SQL line endings from file-based migration fixtures;
@@ -491,6 +503,7 @@ async function restoreBackup(source, directory) {
       }
     }
     require("./learning-backup.cjs").validateLearningBackup(library);
+    await require("./review-backup.cjs").validateReviewBackup(library);
     return library;
   } catch (error) {
     library?.close();
@@ -499,7 +512,7 @@ async function restoreBackup(source, directory) {
         force: true,
       });
     for (const name of fs.readdirSync(directory))
-      if (/^library\.sqlite\.v[123]-[\da-f-]+\.studybackup$/.test(name))
+      if (/^library\.sqlite\.v[1234]-[\da-f-]+\.studybackup$/.test(name))
         fs.rmSync(path.join(directory, name));
     fs.rmdirSync(directory);
     throw error;
