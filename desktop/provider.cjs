@@ -1,8 +1,14 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { randomUUID, createHash } = require("node:crypto");
-const { describeModel, reasoningParameters } = require("./model-catalog.cjs");
+const {
+  describeModel,
+  reasoningParameters,
+  providerFor,
+} = require("./model-catalog.cjs");
 const { discoverModels } = require("./model-discovery.cjs");
+const { requestPlan } = require("./native-tools.cjs");
+const { normalizeResponse, readResponse } = require("./agent-response.cjs");
 
 function endpointFor(base) {
   const url = new URL(String(base).trim());
@@ -30,13 +36,21 @@ class Settings {
   raw() {
     if (!fs.existsSync(this.file)) return null;
     const data = JSON.parse(fs.readFileSync(this.file, "utf8"));
-    return { ...data, endpoint: endpointFor(data.baseURL) };
+    const endpoint = endpointFor(data.baseURL),
+      adapter = data.adapter || "auto";
+    const inferred = describeModel(endpoint, data.model, undefined, adapter);
+    const modelInfo =
+      data.modelInfo?.source === "api"
+        ? { ...inferred, ...data.modelInfo }
+        : inferred;
+    return { ...data, endpoint, adapter, modelInfo };
   }
   public() {
     const data = this.raw();
     return data
       ? {
           baseURL: data.baseURL,
+          adapter: data.adapter,
           model: data.model,
           hasKey: !!data.secret,
           capabilities: data.capabilities || {},
@@ -45,6 +59,7 @@ class Settings {
         }
       : {
           baseURL: "",
+          adapter: "auto",
           model: "",
           hasKey: false,
           capabilities: {},
@@ -64,7 +79,7 @@ class Settings {
     }
     return { ...data, key, reasoning: data.reasoning || "default" };
   }
-  credentials({ baseURL, key = "", clearKey = false }) {
+  credentials({ baseURL, key = "", clearKey = false, adapter = "auto" }) {
     const endpoint = endpointFor(baseURL);
     if (typeof key !== "string" || key.length > 4096 || /[\r\n]/.test(key))
       throw Error("密钥格式无效");
@@ -72,10 +87,17 @@ class Settings {
     const resolved =
       key.trim() ||
       (!clearKey && previous?.endpoint === endpoint ? this.load().key : "");
-    return { endpoint, key: resolved };
+    providerFor(endpoint, adapter);
+    return { endpoint, key: resolved, adapter };
   }
-  fingerprint({ endpoint, key }) {
-    return endpoint + "|" + createHash("sha256").update(key).digest("hex");
+  fingerprint({ endpoint, key, adapter = "auto" }) {
+    return (
+      endpoint +
+      "|" +
+      adapter +
+      "|" +
+      createHash("sha256").update(key).digest("hex")
+    );
   }
   async discover(value, options) {
     const credentials = this.credentials(value),
@@ -105,12 +127,18 @@ class Settings {
     if (
       previous?.endpoint === credentials.endpoint &&
       previous.model === value.model &&
+      previous.adapter === credentials.adapter &&
       previous.modelInfo &&
       !value.key?.trim() &&
       !value.clearKey
     )
       return previous.modelInfo;
-    return describeModel(credentials.endpoint, value.model);
+    return describeModel(
+      credentials.endpoint,
+      value.model,
+      undefined,
+      credentials.adapter,
+    );
   }
   async choices(options) {
     const initial = this.raw(),
@@ -120,7 +148,10 @@ class Settings {
     let models = [],
       warning = "";
     try {
-      models = await this.discover({ baseURL: initial.baseURL }, options);
+      models = await this.discover(
+        { baseURL: initial.baseURL, adapter: initial.adapter },
+        options,
+      );
     } catch (error) {
       warning = error.message;
     }
@@ -139,6 +170,7 @@ class Settings {
       throw Error("请从当前接口的模型列表选择模型");
     const settings = this.save({
       baseURL: config.baseURL,
+      adapter: config.adapter,
       model,
       reasoning,
       key: "",
@@ -146,7 +178,14 @@ class Settings {
     });
     return { settings, revision: this.raw().revision };
   }
-  save({ baseURL, model, key, clearKey = false, reasoning = "default" }) {
+  save({
+    baseURL,
+    model,
+    key,
+    clearKey = false,
+    reasoning = "default",
+    adapter = "auto",
+  }) {
     const endpoint = endpointFor(baseURL);
     if (typeof model !== "string" || !model.trim() || model.length > 200)
       throw Error("请输入模型名称");
@@ -159,6 +198,7 @@ class Settings {
     const modelInfo = this.describe({
       baseURL,
       model: model.trim(),
+      adapter,
       key,
       clearKey,
     });
@@ -167,6 +207,7 @@ class Settings {
     const same =
       previous?.endpoint === endpoint &&
       previous?.model === model.trim() &&
+      previous.adapter === adapter &&
       (previous.reasoning || "default") === reasoning;
     let secret = clearKey
       ? ""
@@ -182,6 +223,7 @@ class Settings {
       baseURL: String(baseURL).trim(),
       endpoint,
       model: model.trim(),
+      adapter,
       secret,
       reasoning,
       modelInfo,
@@ -208,7 +250,13 @@ class Settings {
 async function completion(
   config,
   messages,
-  { signal, json = false, timeout = 90000 } = {},
+  {
+    signal,
+    json = false,
+    timeout = 180000,
+    search = false,
+    detailed = false,
+  } = {},
   fetcher = fetch,
 ) {
   const controller = new AbortController();
@@ -219,17 +267,12 @@ async function completion(
   try {
     const headers = { "Content-Type": "application/json" };
     if (config.key) headers.Authorization = "Bearer " + config.key;
-    const body = {
-      model: config.model,
-      messages,
-      stream: false,
-      ...reasoningParameters(config),
-    };
-    if (json) body.response_format = { type: "json_object" };
-    const res = await fetcher(config.endpoint, {
+    const plan = requestPlan(config, messages, { json, search }),
+      started = Date.now();
+    const res = await fetcher(plan.endpoint, {
       method: "POST",
-      headers,
-      body: JSON.stringify(body),
+      headers: { ...headers, ...plan.headers },
+      body: JSON.stringify(plan.body),
       signal: controller.signal,
       redirect: "error",
     });
@@ -245,12 +288,14 @@ async function completion(
           "接口返回 HTTP " + res.status + "，请检查模型功能和服务状态",
       );
     }
-    const data = await res.json();
-    const answer = data.choices?.[0]?.message?.content;
-    if (typeof answer !== "string" || !answer.trim())
-      throw Error("模型没有返回可显示的文字");
-    if (answer.length > 200000) throw Error("回答过长，请缩小问题范围");
-    return answer;
+    const data = await readResponse(res),
+      result = normalizeResponse(data, {
+        config,
+        parameters: plan.parameters,
+        search,
+        elapsed: Date.now() - started,
+      });
+    return detailed ? result : result.answer;
   } catch (error) {
     if (signal?.aborted) throw Error("已取消请求");
     if (controller.signal.aborted) throw Error("请求超时，可以保留问题后重试");

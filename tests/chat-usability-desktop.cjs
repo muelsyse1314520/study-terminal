@@ -92,7 +92,7 @@ const { PDFDocument } = require("pdf-lib");
       input = await w.locator(".chat-composer").boundingBox();
     assert.ok(
       input.y >= pane.y && input.y + input.height <= pane.y + pane.height + 1,
-      "composer stays inside sidebar",
+      "composer stays inside sidebar: "+JSON.stringify({pane,input}),
     );
     assert.ok(
       pane.y + pane.height <= (await w.evaluate(() => innerHeight)) + 1,

@@ -6,6 +6,7 @@ import { ChatModelPicker } from "./ChatModelPicker";
 import { AnswerContent } from "./AnswerContent";
 import { ResizeHandle, useSavedSize } from "./ResizeHandle";
 import "./chat.css";
+import { AgentEvidence } from "./AgentEvidence";
 
 type Props = {
   doc: string;
@@ -31,7 +32,8 @@ export function AiPanel({
     [thread, setThread] = useState<ChatThread | null>(null),
     [turns, setTurns] = useState<Turn[]>([]);
   const [question, setQuestion] = useState(""),
-    [scope, setScope] = useState("free");
+    [scope, setScope] = useState("free"),
+    [search, setSearch] = useState(false);
   const [busy, setBusy] = useState(""),
     [error, setError] = useState(""),
     [index, setIndex] = useState(0),
@@ -213,6 +215,7 @@ export function AiPanel({
         questionSent,
         scope,
         page,
+        search,
       );
       if (current !== generation.current || !mounted.current) return;
       requestId.current = request.id;
@@ -309,6 +312,7 @@ export function AiPanel({
                 {turn.status === "complete" ? (
                   <>
                     <AnswerContent turn={turn} locate={locate} />
+                    <AgentEvidence run={turn.run} />
                     {turn.invalidCitations && (
                       <p className="muted">
                         部分引用无法定位，请结合原页核对。
@@ -454,6 +458,10 @@ export function AiPanel({
               课件相关内容
             </option>
           </select>
+          <label className="search-toggle" title="按需使用当前模型服务的联网搜索">
+            <input aria-label="联网搜索" type="checkbox" checked={search} disabled={blocked} onChange={e=>setSearch(e.target.checked)}/>
+            联网搜索
+          </label>
           {running ? (
             <button
               className="primary"

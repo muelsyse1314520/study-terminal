@@ -75,8 +75,10 @@ function citationLinks() {
 export function AnswerContent({
   turn,
   locate,
+  print = false,
 }: {
-  turn: Turn;
+  turn: Pick<Turn, "answer" | "citations">;
+  print?: boolean;
   locate: (anchor: Anchor) => void;
 }) {
   return (
@@ -92,6 +94,12 @@ export function AnswerContent({
             const source = turn.citations.find(
               (s) => "#source-" + s.id === href,
             );
+            if (print && source)
+              return (
+                <span className="print-citation">
+                  {children} 第 {source.anchor.page} 页
+                </span>
+              );
             return source ? (
               <button
                 className="citation"

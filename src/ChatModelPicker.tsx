@@ -144,7 +144,7 @@ export function ChatModelPicker({
             )}
             {(info?.levels || ["default"]).map((level) => (
               <option key={level} value={level}>
-                {reasoningLabels[level] || level}
+                {info?.levelLabels?.[level] || reasoningLabels[level] || level}
               </option>
             ))}
           </select>

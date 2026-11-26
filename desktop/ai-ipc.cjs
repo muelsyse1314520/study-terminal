@@ -1,4 +1,4 @@
-const { safeStorage, nativeImage } = require("electron");
+const { safeStorage, nativeImage, shell } = require("electron");
 const { Settings, completion } = require("./provider.cjs");
 const { StudyAI } = require("./study-ai.cjs");
 
@@ -69,12 +69,18 @@ function attachAI(handle, getLibrary, root) {
   handle("chatThreads", (doc) => getLibrary().threads(doc));
   handle("chatThread", (id) => getLibrary().thread(id));
   handle("chatTurns", (id) => getLibrary().turns(id));
-  handle("chatPrepare", (thread, question, scope, page) =>
-    ai.prepare(thread, question, scope, page),
+  handle("chatPrepare", (thread, question, scope, page, search) =>
+    ai.prepare(thread, question, scope, page, search),
   );
   handle("chatSend", (id) => ai.send(id));
   handle("chatCancel", (id) => ai.cancel(id));
   handle("chatNote", (id) => getLibrary().noteFromTurn(id));
+  handle("openWeb", async (value) => {
+    const url = require("./agent-response.cjs").safeURL(value);
+    if (!url) throw Error("网页地址无效");
+    await shell.openExternal(url);
+  });
+  ai.settings = settings;
   return ai;
 }
 module.exports = { attachAI };

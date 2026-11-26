@@ -8,7 +8,7 @@ const { PDFDocument } = require("pdf-lib");
 const { Library, restoreBackup } = require("./library.cjs");
 const { convert } = require("./convert.cjs");
 
-let ai;
+let ai, learning;
 let win,
   library,
   activeImport,
@@ -40,6 +40,18 @@ if (!app.requestSingleInstanceLock()) {
         });
       }
       ai = require("./ai-ipc.cjs").attachAI(handle, () => library, root);
+      learning = require("./learning-ipc.cjs").attachLearning(
+        handle,
+        () => library,
+        ai.settings,
+        () => !maintenance && !activeImport,
+      );
+      require("./export-ipc.cjs").attachExports(
+        handle,
+        () => library,
+        () => win,
+        entry,
+      );
       handle("list", () => library.list());
       handle("pdf", (id) => library.pdf(id));
       handle("notes", (id) => library.notes(id));
@@ -117,7 +129,13 @@ if (!app.requestSingleInstanceLock()) {
         }
       });
       handle("backup", async () => {
-        if (maintenance || activeImport || ai.running.size)
+        if (
+          maintenance ||
+          activeImport ||
+          ai.running.size ||
+          learning.running.size ||
+          learning.assessments.running.size
+        )
           throw Error("请等待当前任务完成");
         maintenance = true;
         try {
@@ -135,7 +153,13 @@ if (!app.requestSingleInstanceLock()) {
         }
       });
       handle("restore", async () => {
-        if (maintenance || activeImport || ai.running.size)
+        if (
+          maintenance ||
+          activeImport ||
+          ai.running.size ||
+          learning.running.size ||
+          learning.assessments.running.size
+        )
           throw Error("请等待当前任务完成");
         maintenance = true;
         try {
@@ -197,5 +221,6 @@ app.on("window-all-closed", () => app.quit());
 app.on("before-quit", () => {
   activeImport?.abort();
   ai?.cancelAll();
+  learning?.cancelAll();
 });
 app.on("will-quit", () => library?.close());

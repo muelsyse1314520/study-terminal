@@ -19,4 +19,6 @@ jobs:
       - run: node tests/ai-desktop.cjs
       - run: node tests/model-settings-desktop.cjs
       - run: node tests/composer-desktop.cjs
+      - run: node tests/learning-desktop.cjs
+      - run: node tests/agent-desktop.cjs
       - run: npm exec -- electron-builder --win nsis --x64 --publish never

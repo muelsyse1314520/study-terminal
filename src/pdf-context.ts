@@ -76,7 +76,10 @@ export async function cropSelection(pdf: PDFDocumentProxy, anchor: Anchor) {
     Math.max(...xs),
     Math.max(...ys),
   ];
-  const box = initial.convertToViewportRectangle(bounds);
+  const box = [
+    ...initial.convertToViewportPoint(bounds[0], bounds[1]),
+    ...initial.convertToViewportPoint(bounds[2], bounds[3]),
+  ];
   const x = Math.max(0, Math.min(box[0], box[2])),
     y = Math.max(0, Math.min(box[1], box[3]));
   const width = Math.min(initial.width, Math.max(box[0], box[2])) - x;

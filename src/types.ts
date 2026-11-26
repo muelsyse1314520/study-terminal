@@ -1,3 +1,4 @@
+import type { LearningAPI } from "./learning-types";
 export type Point = [number, number];
 export type Kind = "highlight" | "underline" | "box" | "ink";
 export type Mode = Kind | "read" | "ask-text" | "ask-box";
@@ -8,11 +9,20 @@ export type ModelInfo = {
   levels: string[];
   source: string;
   inputModalities: string[];
+  reasoningMode?: string;
+  levelLabels?: Record<string, string>;
+  searchSupported?: boolean;
 };
 export type ModelPreset = { id: string; name: string; baseURL: string };
-export type ModelDraft = { baseURL: string; key?: string; clearKey?: boolean };
+export type ModelDraft = {
+  adapter?: string;
+  baseURL: string;
+  key?: string;
+  clearKey?: boolean;
+};
 export const reasoningLabels: Record<string, string> = {
   default: "模型默认",
+  enabled: "开启思考",
   none: "关闭思考",
   minimal: "极低 · Minimal",
   low: "低 · Low",
@@ -23,6 +33,7 @@ export const reasoningLabels: Record<string, string> = {
   ultra: "极高 · Ultra",
 };
 export type ModelSettings = {
+  adapter?: string;
   baseURL: string;
   model: string;
   hasKey: boolean;
@@ -44,7 +55,33 @@ export type ChatThread = {
   image?: string;
   created: string;
 };
+export type WebSource = {
+  id?: string;
+  url: string;
+  title: string;
+  snippet: string;
+  cited: boolean;
+};
+export type AgentRun = {
+  version: number;
+  model: string;
+  adapter: string;
+  parameters: Record<string, unknown>;
+  elapsedMs: number;
+  search: {
+    requested: boolean;
+    status: "used" | "off" | "failed" | "not_reported";
+  };
+  webSources: WebSource[];
+  usage: {
+    inputTokens?: number;
+    outputTokens?: number;
+    reasoningTokens?: number;
+  };
+  reasoningReported: boolean;
+};
 export type Turn = {
+  run?: AgentRun;
   id: string;
   thread: string;
   question: string;
@@ -105,7 +142,7 @@ export const labels: Record<Kind, string> = {
 };
 declare global {
   interface Window {
-    study: {
+    study: LearningAPI & {
       list(): Promise<Doc[]>;
       pdf(id: string): Promise<Uint8Array>;
       notes(id: string): Promise<Note[]>;
@@ -133,7 +170,9 @@ declare global {
       modelCatalog(): Promise<ModelPreset[]>;
       modelDiscover(value: ModelDraft): Promise<ModelInfo[]>;
       modelDescribe(value: ModelDraft & { model: string }): Promise<ModelInfo>;
+      openWeb(url: string): Promise<void>;
       modelSave(value: {
+        adapter?: string;
         baseURL: string;
         model: string;
         key: string;
@@ -161,6 +200,7 @@ declare global {
         question: string,
         scope: string,
         page?: number,
+        search?: boolean,
       ): Promise<Preview>;
       chatSend(id: string): Promise<Turn>;
       chatCancel(id: string): Promise<void>;

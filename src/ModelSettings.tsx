@@ -47,6 +47,7 @@ export function ModelSettings({ close }: { close: () => void }) {
     try {
       const found = await window.study.modelDiscover({
         baseURL: current.baseURL,
+        adapter: current.adapter,
         key: secret,
         clearKey: clear,
       });
@@ -143,6 +144,7 @@ export function ModelSettings({ close }: { close: () => void }) {
     setDirty(true);
     setData({
       ...data,
+      adapter: "auto",
       baseURL: presets.find((p) => p.id === id)?.baseURL || "",
       model: "",
       hasKey: false,
@@ -174,6 +176,7 @@ export function ModelSettings({ close }: { close: () => void }) {
     try {
       const info = await window.study.modelDescribe({
         baseURL: data.baseURL,
+        adapter: data.adapter,
         model: data.model,
         key,
         clearKey,
@@ -276,6 +279,7 @@ export function ModelSettings({ close }: { close: () => void }) {
                   setData({
                     ...data,
                     baseURL: e.target.value,
+                    adapter: "auto",
                     hasKey: false,
                     model: "",
                     modelInfo: emptyInfo,
@@ -285,6 +289,40 @@ export function ModelSettings({ close }: { close: () => void }) {
                 }}
               />
             </label>
+            {provider === "custom" && (
+              <label>
+                接口参数协议
+                <select
+                  aria-label="接口参数协议"
+                  value={data.adapter || "auto"}
+                  disabled={busy}
+                  onChange={(e) => {
+                    invalidate();
+                    setData({
+                      ...data,
+                      adapter: e.target.value,
+                      modelInfo: emptyInfo,
+                      reasoning: "default",
+                    });
+                    setDirty(true);
+                  }}
+                >
+                  {[
+                    ["auto", "自动识别官方地址"],
+                    ["deepseek", "DeepSeek"],
+                    ["qwen", "通义千问"],
+                    ["zhipu", "智谱 GLM"],
+                    ["openai", "OpenAI"],
+                    ["custom", "通用 Chat Completions"],
+                  ].map(([v, n]) => (
+                    <option key={v} value={v}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+                <small>中转服务请按其文档选择协议，再刷新模型列表。</small>
+              </label>
+            )}
             <label>
               API Key
               <input
@@ -408,7 +446,9 @@ export function ModelSettings({ close }: { close: () => void }) {
               >
                 {data.modelInfo.levels.map((level) => (
                   <option key={level} value={level}>
-                    {reasoningLabels[level] || level}
+                    {data.modelInfo.levelLabels?.[level] ||
+                      reasoningLabels[level] ||
+                      level}
                   </option>
                 ))}
               </select>

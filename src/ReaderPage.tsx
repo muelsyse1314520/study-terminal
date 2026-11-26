@@ -381,8 +381,13 @@ export function ReaderPage({
         {mode === "read" &&
           view &&
           links.map((link) => {
-            const [x1, y1, x2, y2] = view.vp.convertToViewportRectangle(
-              link.rect,
+            const [x1, y1] = view.vp.convertToViewportPoint(
+              link.rect[0],
+              link.rect[1],
+            );
+            const [x2, y2] = view.vp.convertToViewportPoint(
+              link.rect[2],
+              link.rect[3],
             );
             return (
               <button

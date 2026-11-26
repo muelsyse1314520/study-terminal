@@ -3,6 +3,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { randomUUID, createHash } = require("node:crypto");
 
+const { learningSchema } = require("./learning-schema.cjs");
+const runSchema = `ALTER TABLE ai_turns ADD COLUMN run TEXT NOT NULL DEFAULT '{}'; PRAGMA user_version=4;`;
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const schema = `
  CREATE TABLE assets(hash TEXT PRIMARY KEY, bytes BLOB NOT NULL);
@@ -66,26 +68,42 @@ class Library {
     this.db = new DatabaseSync(this.file);
     try {
       this.db.exec("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON");
-      if (fresh) this.db.exec("BEGIN;" + schema + aiSchema + "COMMIT");
+      if (fresh)
+        this.db.exec(
+          "BEGIN;" + schema + aiSchema + learningSchema + runSchema + "COMMIT",
+        );
       if (
         this.db.prepare("PRAGMA application_id").get().application_id !==
           1398035780 ||
-        ![1, 2].includes(
+        ![1, 2, 3, 4].includes(
           this.db.prepare("PRAGMA user_version").get().user_version,
         )
       )
         throw Error("资料库格式不受支持");
-      if (this.db.prepare("PRAGMA user_version").get().user_version === 1) {
-        const destination = this.file + ".v1-" + randomUUID() + ".studybackup";
-        // VACUUM INTO creates a consistent pre-migration snapshot including WAL data.
-        this.db.prepare("VACUUM INTO ?").run(destination);
+      const version = this.db.prepare("PRAGMA user_version").get().user_version;
+      if (version < 4) {
+        this.db
+          .prepare("VACUUM INTO ?")
+          .run(
+            this.file + ".v" + version + "-" + randomUUID() + ".studybackup",
+          );
         try {
-          this.db.exec("BEGIN IMMEDIATE;" + aiSchema + "COMMIT");
+          this.db.exec(
+            "BEGIN IMMEDIATE;" +
+              (version === 1 ? aiSchema : "") +
+              (version < 3 ? learningSchema : "") +
+              runSchema +
+              "COMMIT",
+          );
         } catch (error) {
           this.db.exec("ROLLBACK");
           throw error;
         }
       }
+      this.db.exec(
+        "UPDATE learning_jobs SET status='paused',error='上次生成中断，可以继续' WHERE status='running'",
+      );
+      require("./assessment.cjs").recoverAssessments(this.db);
       this.db.exec("PRAGMA journal_mode=WAL");
       this.db.exec(
         "UPDATE ai_turns SET status='interrupted', error='上次请求中断，可重新提问' WHERE status='pending'",
@@ -321,6 +339,7 @@ class Library {
           ...row,
           sources: JSON.parse(row.sources),
           citations: JSON.parse(row.citations),
+          run: JSON.parse(row.run),
           invalidCitations: !!row.invalidCitations,
         }
       : null;
@@ -348,7 +367,7 @@ class Library {
   finishTurn(id, result) {
     this.db
       .prepare(
-        "UPDATE ai_turns SET answer=?,citations=?,invalidCitations=?,status=?,error=? WHERE id=?",
+        "UPDATE ai_turns SET answer=?,citations=?,invalidCitations=?,status=?,error=?,run=? WHERE id=?",
       )
       .run(
         result.answer,
@@ -356,6 +375,7 @@ class Library {
         Number(result.invalidCitations),
         result.status,
         result.error,
+        JSON.stringify(result.run || {}),
         id,
       );
   }
@@ -412,7 +432,7 @@ async function restoreBackup(source, directory) {
     const db = library.db;
     const reference = new DatabaseSync(":memory:");
     try {
-      reference.exec(schema + aiSchema);
+      reference.exec(schema + aiSchema + learningSchema + runSchema);
       const signatures =
         "SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name";
       // SQLite preserves SQL line endings from file-based migration fixtures;
@@ -463,11 +483,14 @@ async function restoreBackup(source, directory) {
       )
         throw Error("会话来源无效");
       for (const turn of library.turns(id)) {
+        if (!require("./agent-record.cjs").validRun(turn.run))
+          throw Error("问答调用记录无效");
         for (const source of [...turn.sources, ...turn.citations])
           if (!validAnchor(source.anchor, library.document(thread.doc).pages))
             throw Error("问答引用无效");
       }
     }
+    require("./learning-backup.cjs").validateLearningBackup(library);
     return library;
   } catch (error) {
     library?.close();
@@ -476,10 +499,10 @@ async function restoreBackup(source, directory) {
         force: true,
       });
     for (const name of fs.readdirSync(directory))
-      if (/^library\.sqlite\.v1-[\da-f-]+\.studybackup$/.test(name))
+      if (/^library\.sqlite\.v[123]-[\da-f-]+\.studybackup$/.test(name))
         fs.rmSync(path.join(directory, name));
     fs.rmdirSync(directory);
     throw error;
   }
 }
-module.exports = { Library, restoreBackup };
+module.exports = { Library, restoreBackup, validAnchor };

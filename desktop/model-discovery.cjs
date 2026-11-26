@@ -1,6 +1,6 @@
 const { describeModel } = require("./model-catalog.cjs");
 async function discoverModels(
-  { endpoint, key },
+  { endpoint, key, adapter },
   { fetcher = fetch, timeout = 15000 } = {},
 ) {
   const controller = new AbortController(),
@@ -40,7 +40,7 @@ async function discoverModels(
       )
         continue;
       found.add(item.id);
-      result.push(describeModel(endpoint, item.id, item));
+      result.push(describeModel(endpoint, item.id, item, adapter));
     }
     if (!result.length) throw Error("接口没有返回可用模型，可手动填写模型名称");
     return result.sort((a, b) => a.id.localeCompare(b.id));

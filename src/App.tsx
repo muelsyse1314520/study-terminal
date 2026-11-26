@@ -16,11 +16,13 @@ import {
   type Mode,
 } from "./types";
 import "./style.css";
+import { ExportDocument } from "./ExportDocument";
+import { LearningPanel } from "./LearningPanel";
 import { AiPanel } from "./AiPanel";
 import { ResizeHandle, useSavedSize } from "./ResizeHandle";
 import { ModelSettings } from "./ModelSettings";
 // Keep the display API and worker on the same compatibility build. Embedded
-// TrueType fonts in PDF.js 5 require Math.sumPrecise in the worker.
+// TrueType fonts require the matching compatibility polyfills in the worker.
 GlobalWorkerOptions.workerSrc = worker;
 const api = window.study;
 const stem = (name: string) => name.replace(/\.[^.]+$/, "");
@@ -74,7 +76,11 @@ function Workspace({
   const [state, setState] = useState(""),
     [error, setError] = useState(""),
     edits = useRef(0);
-  const [tab, setTab] = useState<"notes" | "ai">("notes");
+  const [tab, setTab] = useState<"notes" | "ai" | "summary" | "exercise">(
+    "notes",
+  );
+  const [view, setView] = useState<"read" | "summary" | "exercise">("read"),
+    [returnView, setReturnView] = useState<"summary" | "exercise" | null>(null);
   const [selection, setSelection] = useState<Anchor | null>(null);
   const [aiAnchor, setAiAnchor] = useState<Anchor | null>(null);
   const [sidebarWidth, setSidebarWidth] = useSavedSize(
@@ -103,13 +109,39 @@ function Workspace({
         }
       : null);
   function ask(anchor: Anchor) {
+    setView("read");
     setSelection(anchor);
     setAiAnchor(anchor);
     setFocus(null);
     setTab("ai");
     setPanel(true);
   }
+  const clearLocation = useCallback(() => {
+    setAiAnchor(null);
+    const range = window.getSelection();
+    if (
+      range?.rangeCount &&
+      document
+        .querySelector(".viewer")
+        ?.contains(range.getRangeAt(0).commonAncestorContainer)
+    )
+      range.removeAllRanges();
+  }, []);
+  useEffect(() => {
+    const cancel = (event: KeyboardEvent) => {
+      if (
+        event.key === "Escape" &&
+        !event.isComposing &&
+        !event.defaultPrevented
+      )
+        clearLocation();
+    };
+    window.addEventListener("keydown", cancel);
+    return () => window.removeEventListener("keydown", cancel);
+  }, [clearLocation]);
   function aiLocate(anchor: Anchor) {
+    if (view !== "read") setReturnView(view);
+    setView("read");
     setAiAnchor(anchor);
     setFocus(null);
     setPage(anchor.page);
@@ -193,6 +225,26 @@ function Workspace({
           <small>{initial.course}</small>
           <strong>{stem(initial.name)}</strong>
         </div>
+        <nav className="workspace-nav" aria-label="学习模式">
+          <button
+            className={view === "read" ? "chosen" : ""}
+            onClick={() => setView("read")}
+          >
+            阅读
+          </button>
+          <button
+            className={view === "summary" ? "chosen" : ""}
+            onClick={() => setView("summary")}
+          >
+            知识点
+          </button>
+          <button
+            className={view === "exercise" ? "chosen" : ""}
+            onClick={() => setView("exercise")}
+          >
+            练习
+          </button>
+        </nav>
         <button
           className="right"
           onClick={() =>
@@ -202,7 +254,15 @@ function Workspace({
           打开原件 ↗
         </button>
       </header>
-      <section className="tools">
+      <section
+        className="tools"
+        style={{ display: view === "read" ? undefined : "none" }}
+      >
+        {returnView && (
+          <button className="return-study" onClick={() => setView(returnView)}>
+            ‹ 返回{returnView === "summary" ? "知识点" : "练习"}
+          </button>
+        )}
         <div className="tool-group">
           {(
             [
@@ -218,6 +278,7 @@ function Workspace({
             <button
               className={k === mode ? "active" : ""}
               key={k}
+              aria-label={k === "read" ? "阅读工具" : undefined}
               onClick={() => {
                 setMode(k);
                 if (k.startsWith("ask")) {
@@ -250,6 +311,12 @@ function Workspace({
         <button onClick={() => setRotation((rotation + 90) % 360)}>
           旋转 ↻
         </button>
+        <button
+          onClick={clearLocation}
+          title="取消临时引用高光和阅读器文字选区（Esc）"
+        >
+          取消定位
+        </button>
         <button className="right" onClick={() => setPanel(!panel)}>
           笔记 {notes.length}
         </button>
@@ -261,7 +328,12 @@ function Workspace({
       )}
       <div
         className="reader-body"
-        style={{ "--sidebar-width": sideWidth + "px" } as React.CSSProperties}
+        style={
+          {
+            "--sidebar-width": sideWidth + "px",
+            display: view === "read" ? "flex" : "none",
+          } as React.CSSProperties
+        }
       >
         <section className="viewer">
           {pdf ? (
@@ -326,97 +398,113 @@ function Workspace({
             change={setSidebarWidth}
           />
         )}
-        {panel && (
-          <div className="side-tabs">
-            <button onClick={() => setTab("notes")}>笔记</button>
-            <button onClick={() => setTab("ai")}>AI 问答</button>
-          </div>
-        )}
-        {pdf && (
-          <div
-            className="ai-container"
-            style={{ display: panel && tab === "ai" ? "block" : "none" }}
-          >
-            <AiPanel
-              doc={initial.id}
-              pdf={pdf}
-              selection={selection}
-              page={page}
-              active={panel && tab === "ai"}
-              clear={() => setAiAnchor(null)}
-              locate={aiLocate}
-              saved={(note) =>
-                setNotes((items) =>
-                  items.some((n) => n.id === note.id)
-                    ? items
-                    : [...items, note],
-                )
-              }
-            />
-          </div>
-        )}
-        {panel && tab === "notes" && (
-          <aside className="notes">
-            <small>课件批注</small>
-            <h2>我的笔记</h2>
-            <p className="muted">
-              共 {notes.length} 条 · 本页 {current} 条
-            </p>
-            {!notes.length && (
-              <div className="note-hint">
-                使用上方的高亮、下划线或圈画工具，在原页标记后即可写笔记。
-              </div>
-            )}
-            {[...notes].reverse().map((n) => (
-              <article
-                key={n.id}
-                className={focus === n.id ? "note selected" : "note"}
-              >
-                <button className="anchor" onClick={() => locate(n)}>
-                  第 {n.anchor.page} 页 · {labels[n.anchor.kind]} ↗
-                </button>
-                <button className="ask-note" onClick={() => ask(n.anchor)}>
-                  问 AI
-                </button>
-                {n.anchor.quote && <blockquote>{n.anchor.quote}</blockquote>}
-                {focus === n.id ? (
-                  <>
-                    <textarea
-                      aria-label="笔记正文"
-                      placeholder="写下你的想法…"
-                      value={n.body}
-                      onChange={(e) => edit(n, e.target.value)}
-                    />
-                    <div className="note-actions">
-                      <small>{state}</small>
-                      <button
-                        onClick={async () => {
-                          if (!window.confirm("删除这条笔记及其标记？")) return;
-                          try {
-                            await api.remove(n.id);
-                            setNotes((items) =>
-                              items.filter((i) => i.id !== n.id),
-                            );
-                            setFocus(null);
-                          } catch (e) {
-                            setError(String(e));
-                          }
-                        }}
-                      >
-                        删除
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <button className="body-preview" onClick={() => locate(n)}>
-                    {n.body || "添加笔记…"}
+        <section
+          className="reader-sidebar"
+          style={{ display: panel ? "flex" : "none" }}
+        >
+          {panel && (
+            <div className="side-tabs">
+              <button onClick={() => setTab("notes")}>笔记</button>
+              <button onClick={() => setTab("ai")}>AI 问答</button>
+            </div>
+          )}
+          {pdf && (
+            <div
+              className="ai-container"
+              style={{ display: panel && tab === "ai" ? "block" : "none" }}
+            >
+              <AiPanel
+                doc={initial.id}
+                pdf={pdf}
+                selection={selection}
+                page={page}
+                active={view === "read" && panel && tab === "ai"}
+                clear={() => setAiAnchor(null)}
+                locate={aiLocate}
+                saved={(note) =>
+                  setNotes((items) =>
+                    items.some((n) => n.id === note.id)
+                      ? items
+                      : [...items, note],
+                  )
+                }
+              />
+            </div>
+          )}
+          {panel && tab === "notes" && (
+            <aside className="notes">
+              <small>课件批注</small>
+              <h2>我的笔记</h2>
+              <p className="muted">
+                共 {notes.length} 条 · 本页 {current} 条
+              </p>
+              {!notes.length && (
+                <div className="note-hint">
+                  使用上方的高亮、下划线或圈画工具，在原页标记后即可写笔记。
+                </div>
+              )}
+              {[...notes].reverse().map((n) => (
+                <article
+                  key={n.id}
+                  className={focus === n.id ? "note selected" : "note"}
+                >
+                  <button className="anchor" onClick={() => locate(n)}>
+                    第 {n.anchor.page} 页 · {labels[n.anchor.kind]} ↗
                   </button>
-                )}
-              </article>
-            ))}
-          </aside>
-        )}
+                  <button className="ask-note" onClick={() => ask(n.anchor)}>
+                    问 AI
+                  </button>
+                  {n.anchor.quote && <blockquote>{n.anchor.quote}</blockquote>}
+                  {focus === n.id ? (
+                    <>
+                      <textarea
+                        aria-label="笔记正文"
+                        placeholder="写下你的想法…"
+                        value={n.body}
+                        onChange={(e) => edit(n, e.target.value)}
+                      />
+                      <div className="note-actions">
+                        <small>{state}</small>
+                        <button
+                          onClick={async () => {
+                            if (!window.confirm("删除这条笔记及其标记？"))
+                              return;
+                            try {
+                              await api.remove(n.id);
+                              setNotes((items) =>
+                                items.filter((i) => i.id !== n.id),
+                              );
+                              setFocus(null);
+                            } catch (e) {
+                              setError(String(e));
+                            }
+                          }}
+                        >
+                          删除
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <button className="body-preview" onClick={() => locate(n)}>
+                      {n.body || "添加笔记…"}
+                    </button>
+                  )}
+                </article>
+              ))}
+            </aside>
+          )}
+        </section>
       </div>
+      {pdf && (
+        <LearningPanel
+          doc={initial}
+          pdf={pdf}
+          page={page}
+          kind={view === "exercise" ? "exercise" : "summary"}
+          active={view !== "read"}
+          locate={aiLocate}
+        />
+      )}
     </main>
   );
 }
@@ -658,4 +746,9 @@ function App() {
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+const exportToken = location.hash.startsWith("#export/")
+  ? location.hash.slice(8)
+  : null;
+createRoot(document.getElementById("root")!).render(
+  exportToken ? <ExportDocument token={exportToken} /> : <App />,
+);
