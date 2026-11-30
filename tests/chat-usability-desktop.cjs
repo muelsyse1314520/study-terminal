@@ -114,6 +114,14 @@ const { PDFDocument } = require("pdf-lib");
       pageErrors.push(e.message);
       console.error("PAGE ERROR", e.message);
     });
+    // Bring the test window to the foreground before pointer interactions.
+    await app.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+    });
+    await w.bringToFront();
     await w.getByRole("button", { name: "全部资料", exact: true }).click();
     await w.getByRole("heading", { name: "全部资料" }).waitFor();
     await app.evaluate(({ dialog }, file) => {
@@ -192,23 +200,40 @@ const { PDFDocument } = require("pdf-lib");
     await w.getByLabel("你的问题").fill("切换选区保留草稿");
     await select(w);
     await expect(w.getByLabel("你的问题")).toHaveValue("切换选区保留草稿");
-    const split = w.getByRole("separator", { name: "调整阅读区与侧栏宽度" }),
-      before = await w.locator(".ai-container").boundingBox(),
+    const split = w.getByRole("separator", { name: "调整阅读区与侧栏宽度" });
+    await split.hover();
+    const before = await w.locator(".ai-container").boundingBox(),
       box = await split.boundingBox();
-    await w.mouse.move(box.x + box.width / 2, box.y + 30);
+    await w.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await w.mouse.down();
-    await w.mouse.move(box.x - 100, box.y + 30);
-    await w.mouse.up();
-    assert.ok(
-      (await w.locator(".ai-container").boundingBox()).width >
-        before.width + 60,
-    );
+    try {
+      await w.mouse.move(box.x - 100, box.y + box.height / 2, { steps: 8 });
+      // Do not release pointer capture before the renderer processes the drag.
+      await expect
+        .poll(
+          async () => (await w.locator(".ai-container").boundingBox()).width,
+          {
+            message: `拖动侧栏后宽度应增加超过 60px，初始宽度 ${before.width}`,
+          },
+        )
+        .toBeGreaterThan(before.width + 60);
+    } finally {
+      await w.mouse.up();
+    }
+    await expect
+      .poll(
+        async () => (await w.locator(".ai-container").boundingBox()).width,
+        { message: "松开鼠标后应保留拖动所得宽度" },
+      )
+      .toBeGreaterThan(before.width + 60);
     const input = await w.getByLabel("你的问题").boundingBox();
     await w.getByRole("separator", { name: "调整输入框高度" }).focus();
     await w.getByRole("separator", { name: "调整输入框高度" }).press("ArrowUp");
-    assert.ok(
-      (await w.getByLabel("你的问题").boundingBox()).height > input.height,
-    );
+    await expect
+      .poll(async () => (await w.getByLabel("你的问题").boundingBox()).height, {
+        message: "按向上键后输入框高度应增加",
+      })
+      .toBeGreaterThan(input.height);
     await w.getByRole("button", { name: "框图提问", exact: true }).click();
     const overlay = await w.locator(".overlay").boundingBox();
     await w.mouse.move(overlay.x + 20, overlay.y + 30);
@@ -282,8 +307,38 @@ const { PDFDocument } = require("pdf-lib");
     );
   } catch (e) {
     if (w) {
-      await w.screenshot({ path: "test-results/composer-error.png" });
-      console.error((await w.locator("body").innerText()).slice(0, 3500));
+      try {
+        console.error(
+          "CHAT LAYOUT",
+          await w.evaluate(() => {
+            const rect = (selector) =>
+              document
+                .querySelector(selector)
+                ?.getBoundingClientRect()
+                .toJSON();
+            const split = document.querySelector(".resize-x");
+            return {
+              viewport: [innerWidth, innerHeight],
+              screen: [screen.width, screen.height],
+              dpr: devicePixelRatio,
+              focused: document.hasFocus(),
+              pane: rect(".ai-container"),
+              separator: rect(".resize-x"),
+              input: rect(".chat-composer textarea"),
+              value: split?.getAttribute("aria-valuenow"),
+              max: split?.getAttribute("aria-valuemax"),
+            };
+          }),
+        );
+        console.error((await w.locator("body").innerText()).slice(0, 3500));
+        await fs.mkdir("test-results", { recursive: true });
+        await w.screenshot({
+          path: "test-results/composer-error.png",
+          timeout: 15000,
+        });
+      } catch (diagnosticError) {
+        console.error("Chat diagnostics failed:", diagnosticError.message);
+      }
     }
     throw e;
   } finally {
