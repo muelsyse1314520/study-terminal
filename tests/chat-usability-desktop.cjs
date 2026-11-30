@@ -138,6 +138,9 @@ const { PDFDocument } = require("pdf-lib");
   }
   try {
     app = await electron.launch({
+      cwd: process.env.STUDY_TEST_EXE
+        ? path.dirname(process.env.STUDY_TEST_EXE)
+        : undefined,
       args: [
         ...(process.env.STUDY_TEST_EXE ? [] : ["."]),
         "--force-device-scale-factor=1",
@@ -162,6 +165,8 @@ const { PDFDocument } = require("pdf-lib");
     await w.bringToFront();
     await w.getByRole("button", { name: "全部资料", exact: true }).click();
     await w.getByRole("heading", { name: "全部资料" }).waitFor();
+    // Fail at the actual IPC boundary, before waiting for a reader that cannot open.
+    await w.evaluate(() => window.study.list());
     await app.evaluate(({ dialog }, file) => {
       dialog.showOpenDialog = async () => ({
         canceled: false,
@@ -170,6 +175,7 @@ const { PDFDocument } = require("pdf-lib");
     }, file);
     await w.getByRole("button", { name: "＋ 导入课件" }).click();
     await w.getByRole("button", { name: "选择文件…" }).click();
+    await expect(w.locator(".paper")).toBeVisible();
     await w.getByRole("button", { name: "AI 问答", exact: true }).click();
     await expect(w.getByLabel("你的问题")).toBeVisible();
     await expect(
@@ -359,9 +365,11 @@ const { PDFDocument } = require("pdf-lib");
               inputValue: document
                 .querySelector(".resize-y")
                 ?.getAttribute("aria-valuenow"),
-              inputMaxHeight: getComputedStyle(
-                document.querySelector(".chat-composer textarea"),
-              ).maxHeight,
+              inputMaxHeight: document.querySelector(".chat-composer textarea")
+                ? getComputedStyle(
+                    document.querySelector(".chat-composer textarea"),
+                  ).maxHeight
+                : null,
               compact: matchMedia("(max-height: 720px)").matches,
               value: split?.getAttribute("aria-valuenow"),
               max: split?.getAttribute("aria-valuemax"),

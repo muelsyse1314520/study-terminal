@@ -2,7 +2,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell } = require("electron");
 const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const path = require("node:path");
-const { pathToFileURL } = require("node:url");
+const { isTrustedFrame } = require("./trusted-frame.cjs");
 const { randomUUID } = require("node:crypto");
 const { PDFDocument } = require("pdf-lib");
 const { Library, restoreBackup } = require("./library.cjs");
@@ -32,11 +32,7 @@ if (!app.requestSingleInstanceLock()) {
       library = new Library(path.join(libraries, active));
       function handle(channel, fn) {
         ipcMain.handle(channel, (event, ...args) => {
-          if (
-            event.sender !== win.webContents ||
-            event.senderFrame?.url !== pathToFileURL(entry).href
-          )
-            throw Error("未知的窗口");
+          if (!isTrustedFrame(event, win, entry)) throw Error("未知的窗口");
           return fn(...args);
         });
       }

@@ -2,18 +2,14 @@ const { BrowserWindow, dialog, ipcMain } = require("electron");
 const fs = require("node:fs/promises"),
   path = require("node:path");
 const { randomUUID } = require("node:crypto");
-const { pathToFileURL } = require("node:url");
+const { isTrustedFrame } = require("./trusted-frame.cjs");
 const { summarySnapshot, summaryMarkdown } = require("./summary-export.cjs");
 function attachExports(handle, getLibrary, getWindow, entry) {
   const sessions = new Map();
   let busy = false;
   function session(event, id) {
     const s = sessions.get(id);
-    if (
-      !s ||
-      event.sender !== s.window.webContents ||
-      event.senderFrame?.url !== pathToFileURL(entry).href + "#export/" + id
-    )
+    if (!s || !isTrustedFrame(event, s.window, entry, "#export/" + id))
       throw Error("未知导出窗口");
     return s;
   }

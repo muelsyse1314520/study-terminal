@@ -53,7 +53,7 @@ export function Settings({
               {t.label}
             </button>
           ))}
-          <small>学习终端 · v0.5.4</small>
+          <small>学习终端 · v0.5.5</small>
         </nav>
         <div className="settings-body">
           {message && (

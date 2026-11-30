@@ -10,7 +10,8 @@ const { spawn } = require("node:child_process");
   const source = path.resolve(process.argv[2] || "release/win-unpacked");
   await fs.access(path.join(source, "Study Terminal.exe"));
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), "study-packaged-"));
-  const isolated = path.join(temp, "独立安装", "Study Terminal");
+  // Exercise the ~ URL spelling used by Windows short paths on hosted runners.
+  const isolated = path.join(temp, "RUNNER~1", "独立安装", "Study Terminal");
   try {
     let ancestor = isolated;
     for (;;) {
