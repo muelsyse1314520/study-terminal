@@ -1,3 +1,4 @@
+const { openSettings, closeSettings } = require("./ui-settings.cjs");
 const { _electron: electron, expect } = require("@playwright/test");
 const fs = require("node:fs/promises"),
   os = require("node:os"),
@@ -93,6 +94,10 @@ const { Library } = require("../desktop/library.cjs"),
     r.enroll(learn.items(doc.id, kind).find((i) => i.job === j.id).id);
   }
   lib.close();
+  await fs.writeFile(
+    path.join(profile, "appearance.json"),
+    JSON.stringify({ value: { background: "gradient" }, image: "" }),
+  );
   async function launch() {
     app = await electron.launch({
       args: [
@@ -128,7 +133,11 @@ const { Library } = require("../desktop/library.cjs"),
     await w.getByRole("button", { name: "保存疑问", exact: true }).click();
     await expect(w.getByText("如何理解动量？", { exact: true })).toBeVisible();
     await w.getByRole("button", { name: "今日学习", exact: true }).click();
+    await expect(
+      w.locator(".library-section:visible > .workspace-cover"),
+    ).toBeVisible();
     await w.getByRole("button", { name: "开始复习", exact: true }).click();
+    await expect(w.locator(".workspace-cover:visible")).toHaveCount(0);
     await expect(w.locator(".review-run")).toBeVisible();
     await w
       .locator(".review-queue")
@@ -151,12 +160,12 @@ const { Library } = require("../desktop/library.cjs"),
     await w.locator(".review-answer .citation").first().click();
     await expect(composer).toHaveValue("保留我的提问草稿");
     await w.getByRole("button", { name: "‹ 返回复习", exact: true }).click();
-    await w.getByRole("button", { name: "资料库", exact: true }).click();
+    await w.getByRole("button", { name: "全部资料", exact: true }).click();
     await w.locator(".doc").filter({ hasText: "second-lesson" }).click();
     await w.getByRole("button", { name: "AI 问答", exact: true }).click();
     await expect(composer).toHaveValue("");
     await composer.fill("第二份课件的草稿");
-    await w.getByRole("button", { name: "‹ 资料库", exact: true }).click();
+    await w.getByRole("button", { name: "‹ 全部资料", exact: true }).click();
     await w.getByRole("button", { name: "复习中心", exact: true }).click();
     await w.locator(".review-answer .citation").first().click();
     await expect(composer).toHaveValue("保留我的提问草稿");
@@ -258,6 +267,18 @@ const { Library } = require("../desktop/library.cjs"),
     const wrongRow = w
       .locator(".learning-card")
       .filter({ has: w.getByText("动量选择题", { exact: true }) });
+    await expect(
+      w.locator(".library-section:visible > .workspace-cover"),
+    ).toBeVisible();
+    await wrongRow
+      .getByRole("button", { name: "练习当前版本", exact: true })
+      .click();
+    await expect(w.locator(".practice-layout")).toBeVisible();
+    await expect(w.locator(".workspace-cover:visible")).toHaveCount(0);
+    await w.getByRole("button", { name: "‹ 题库与记录", exact: true }).click();
+    await expect(
+      w.locator(".library-section:visible > .workspace-cover"),
+    ).toBeVisible();
     await wrongRow
       .getByRole("button", { name: "暂停复习", exact: true })
       .click();
@@ -270,18 +291,28 @@ const { Library } = require("../desktop/library.cjs"),
     await app.evaluate(({ dialog }, file) => {
       dialog.showSaveDialog = async () => ({ canceled: false, filePath: file });
     }, backup);
+    await openSettings(w, "数据与备份");
     await w
       .getByRole("button", { name: "导出资料库备份", exact: true })
       .click();
-    await expect(w.locator(".toast")).toContainText("备份已导出");
+    await expect(w.locator(".settings-feedback")).toContainText("备份已导出");
+    await closeSettings(w);
     await app.evaluate(({ dialog }, file) => {
       dialog.showOpenDialog = async () => ({
         canceled: false,
         filePaths: [file],
       });
     }, backup);
+    await openSettings(w, "数据与备份");
     await w.getByRole("button", { name: "从备份恢复", exact: true }).click();
-    await expect(w.locator(".toast")).toContainText("已打开恢复的资料库");
+    await w
+      .getByRole("alertdialog", { name: "从备份恢复", exact: true })
+      .getByRole("button", { name: "选择备份文件", exact: true })
+      .click();
+    await expect(w.locator(".settings-feedback")).toContainText(
+      "已打开恢复的资料库",
+    );
+    await closeSettings(w);
     const state = await w.evaluate(async () => ({
       overview: await window.study.reviewOverview(),
       questions: await window.study.questionList({}),

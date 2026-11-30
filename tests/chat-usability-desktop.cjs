@@ -92,7 +92,7 @@ const { PDFDocument } = require("pdf-lib");
       input = await w.locator(".chat-composer").boundingBox();
     assert.ok(
       input.y >= pane.y && input.y + input.height <= pane.y + pane.height + 1,
-      "composer stays inside sidebar: "+JSON.stringify({pane,input}),
+      "composer stays inside sidebar: " + JSON.stringify({ pane, input }),
     );
     assert.ok(
       pane.y + pane.height <= (await w.evaluate(() => innerHeight)) + 1,
@@ -114,7 +114,7 @@ const { PDFDocument } = require("pdf-lib");
       pageErrors.push(e.message);
       console.error("PAGE ERROR", e.message);
     });
-    await w.getByRole("button", { name: "资料库", exact: true }).click();
+    await w.getByRole("button", { name: "全部资料", exact: true }).click();
     await w.getByRole("heading", { name: "全部资料" }).waitFor();
     await app.evaluate(({ dialog }, file) => {
       dialog.showOpenDialog = async () => ({
@@ -232,9 +232,44 @@ const { PDFDocument } = require("pdf-lib");
     offline = true;
     await w.getByRole("button", { name: "刷新可用模型" }).click();
     await expect(w.locator(".model-warning")).toContainText("503");
-    delay=true;await w.getByLabel('你的问题').fill('小窗口取消请求');await w.getByRole('button',{name:'发送 ↑',exact:true}).click();
-    await expect(w.getByRole('button',{name:'停止生成'})).toBeInViewport();await bounds(w);
-    await w.getByRole('button',{name:'停止生成'}).click();await expect(w.locator('.composer-error')).toContainText('已取消');delay=false;
+    delay = true;
+    await w.getByLabel("你的问题").fill("小窗口取消请求");
+    await w.getByRole("button", { name: "发送 ↑", exact: true }).click();
+    await expect(w.getByRole("button", { name: "停止生成" })).toBeInViewport();
+    await bounds(w);
+    await w.getByRole("button", { name: "停止生成" }).click();
+    await expect(w.locator(".composer-error")).toContainText("已取消");
+    delay = false;
+    // Searching a previous conversation while another request is running must
+    // cancel the old request, focus the matched turn and leave the composer usable.
+    delay = true;
+    await w.getByLabel("你的问题").fill("搜索跳转期间的请求");
+    await w.getByRole("button", { name: "发送 ↑", exact: true }).click();
+    await expect(w.getByRole("button", { name: "停止生成" })).toBeVisible();
+    const match = await w.evaluate(
+      async () =>
+        (await window.study.workspaceSearch("无选区自由提问", "chat"))[0],
+    );
+    await w.keyboard.press("Control+k");
+    await w.getByLabel("搜索全部学习内容").fill("无选区自由提问");
+    await w.locator(".search-results").getByRole("button").first().click();
+    await w.getByRole("button", { name: "打开来源", exact: true }).click();
+    await expect(w.locator("#turn-" + match.id)).toBeFocused();
+    await w.getByLabel("你的问题").fill("跳转后继续提问");
+    await expect(
+      w.getByRole("button", { name: "发送 ↑", exact: true }),
+    ).toBeEnabled();
+    delay = false;
+    await w.getByRole("button", { name: "发送 ↑", exact: true }).click();
+    await expect(w.getByRole("button", { name: "停止生成" })).toHaveCount(0);
+    await w.keyboard.press("Control+k");
+    await w.getByLabel("搜索全部学习内容").fill("无选区自由提问");
+    await w.locator(".search-results").getByRole("button").first().click();
+    await w.getByRole("button", { name: "打开来源", exact: true }).click();
+    await expect(w.locator("#turn-" + match.id)).toBeFocused();
+    await expect(
+      w.locator("#turn-" + match.id).locator(".question"),
+    ).toBeInViewport();
     await bounds(w);
     await expect(
       w.getByRole("button", { name: "发送 ↑", exact: true }),

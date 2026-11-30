@@ -139,6 +139,9 @@ test("历史索引导入中断时整体迁移回滚，重开可继续且不自�
     "exercise_attempts",
     "study_questions",
     "review_settings",
+    "document_meta",
+    "document_index",
+    "saved_views",
   ])
     db.exec("DROP TABLE " + table);
   db.exec("PRAGMA user_version=4");

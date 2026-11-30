@@ -14,6 +14,7 @@ import { typeLabels } from "./LearningContent";
 import { Practice } from "./Practice";
 import { ChatModelPicker } from "./ChatModelPicker";
 import "./learning.css";
+import { useLocalFlag } from "./useLocalFlag";
 type Chapter = { title: string; start: number; end: number };
 const api = window.study;
 export function LearningPanel({
@@ -23,6 +24,7 @@ export function LearningPanel({
   kind,
   active,
   locate,
+  target,
 }: {
   doc: Doc;
   pdf: PDFDocumentProxy;
@@ -30,7 +32,18 @@ export function LearningPanel({
   kind: "summary" | "exercise";
   active: boolean;
   locate: (a: Anchor) => void;
+  target?: { key: number; id: string };
 }) {
+  const [summaryCollapsed, setSummaryCollapsed] = useLocalFlag(
+    "study-summary-title-collapsed",
+  );
+  const [exerciseCollapsed, setExerciseCollapsed] = useLocalFlag(
+    "study-exercise-title-collapsed",
+  );
+  const titleCollapsed =
+    kind === "summary" ? summaryCollapsed : exerciseCollapsed;
+  const setTitleCollapsed =
+    kind === "summary" ? setSummaryCollapsed : setExerciseCollapsed;
   const [jobs, setJobs] = useState<LearningJob[]>([]),
     [knowledge, setKnowledge] = useState<LearningItem[]>([]),
     [questions, setQuestions] = useState<LearningItem[]>([]),
@@ -55,6 +68,23 @@ export function LearningPanel({
     [practice, setPractice] = useState<PracticeSession | null>(null);
   const filter = filters[kind],
     setFilter = (id: string) => setFilters((f) => ({ ...f, [kind]: id }));
+  useEffect(() => {
+    if (target) {
+      setFilters({ summary: "", exercise: "" });
+      setPractice(null);
+    }
+  }, [target?.key]);
+  useEffect(() => {
+    if (!active || !target?.id) return;
+    const timer = setTimeout(
+      () =>
+        document
+          .getElementById("learning-" + target.id)
+          ?.scrollIntoView({ block: "center" }),
+      100,
+    );
+    return () => clearTimeout(timer);
+  }, [target?.key, active, knowledge, questions]);
   const mounted = useRef(true),
     cancel = useRef(false),
     refreshId = useRef(0);
@@ -92,6 +122,22 @@ export function LearningPanel({
   useEffect(() => {
     if (active) void refresh();
   }, [active, refresh]);
+  useEffect(() => {
+    const deleted = (event: Event) => {
+      const { kind, ids } = (
+        event as CustomEvent<{ kind: string; ids: string[] }>
+      ).detail;
+      if (
+        practice &&
+        (ids.includes(practice.doc) ||
+          practice.questions.some((q) => ids.includes(q.id)))
+      )
+        setPractice(null);
+      if (kind === "items") void refresh();
+    };
+    window.addEventListener("study-content-deleted", deleted);
+    return () => window.removeEventListener("study-content-deleted", deleted);
+  }, [practice, refresh]);
   const pendingJobs = jobs.some(
     (j) => j.status === "running" || j.status === "ready",
   );
@@ -160,6 +206,7 @@ export function LearningPanel({
     setError("");
     cancel.current = false;
     try {
+      const { epoch } = await api.workspaceIndexStatus();
       for (let p = start; p <= end; p++) {
         if (cancel.current) return;
         setPreparing(`正在读取第 ${p} / ${end} 页…`);
@@ -170,7 +217,7 @@ export function LearningPanel({
           /* Report as uncovered; never reuse an obsolete page index. */
         }
         if (cancel.current) return;
-        await api.indexPage(doc.id, p, blocks);
+        await api.workspaceIndexPage(epoch, doc.id, p, blocks);
       }
       if (cancel.current) return;
       const created = await api.learningCreate(doc.id, kind, {
@@ -217,16 +264,32 @@ export function LearningPanel({
       style={{ display: active ? "flex" : "none" }}
       aria-label={kind === "summary" ? "知识点页面" : "练习页面"}
     >
-      <header className="learning-page-header">
-        <div>
+      <header
+        className={
+          "learning-page-header" + (titleCollapsed ? " collapsed" : "")
+        }
+      >
+        <div hidden={titleCollapsed}>
           <small>
             {doc.course} / {doc.name.replace(/\.[^.]+$/, "")}
           </small>
           <h1>{kind === "summary" ? "知识点" : "练习"}</h1>
         </div>
-        <button className="primary" onClick={() => setShowGenerate(true)}>
-          ＋ {kind === "summary" ? "生成总结" : "生成练习"}
-        </button>
+        {titleCollapsed && (
+          <strong>{kind === "summary" ? "知识点" : "练习"}</strong>
+        )}
+        <div className="learning-header-actions">
+          <button className="primary" onClick={() => setShowGenerate(true)}>
+            ＋ {kind === "summary" ? "生成总结" : "生成练习"}
+          </button>
+          <button
+            aria-label={titleCollapsed ? "展开页面标题" : "收起页面标题"}
+            aria-expanded={!titleCollapsed}
+            onClick={() => setTitleCollapsed(!titleCollapsed)}
+          >
+            {titleCollapsed ? "展开标题" : "收起标题"}
+          </button>
+        </div>
       </header>
       {error && (
         <div className="error" role="alert">
@@ -290,6 +353,7 @@ export function LearningPanel({
           style={{ display: kind === "exercise" ? "flex" : "none" }}
         >
           <ExerciseSets
+            target={target}
             {...common}
             jobs={jobs.filter((j) => j.kind === "exercise")}
             filter={filters.exercise}

@@ -48,7 +48,7 @@ export function ReaderPage({
   const scroller = useRef<HTMLDivElement>(null),
     sheet = useRef<HTMLDivElement>(null),
     layers = useRef<HTMLDivElement>(null);
-  const [available, setAvailable] = useState(800),
+  const [available, setAvailable] = useState(0),
     [view, setView] = useState<View | null>(null);
   const [drawing, setDrawing] = useState<Point[]>([]),
     stroke = useRef<Point[]>([]);
@@ -110,13 +110,22 @@ export function ReaderPage({
   }, [pdf, page]);
   useEffect(() => {
     const element = scroller.current!;
-    const observer = new ResizeObserver(() =>
-      setAvailable(Math.max(240, element.clientWidth - 56)),
-    );
+    const measure = () => {
+      // The reader stays mounted while another workspace is visible.
+      // Ignore its hidden size rather than rendering a miniature page.
+      if (!element.clientWidth) return;
+      const style = getComputedStyle(element);
+      const padding =
+        parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+      setAvailable(Math.max(1, Math.floor(element.clientWidth - padding - 2)));
+    };
+    const observer = new ResizeObserver(measure);
+    measure();
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
   useEffect(() => {
+    if (!available) return;
     let disposed = false,
       render:
         | ReturnType<Awaited<ReturnType<typeof pdf.getPage>>["render"]>

@@ -19,6 +19,10 @@ backups/
 *.db*
 *.studybackup
 model-settings.json*
+appearance.json*
+appearance.corrupt-*.json
+background-*.png
+last-backup.txt
 *.pptx
 *.pdf
 .env*

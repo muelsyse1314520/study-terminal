@@ -123,6 +123,31 @@ function conceptInput(c, context) {
       .map((s) => s.id),
   };
 }
+function validateBatch(job) {
+  const context = batchContext(job);
+  const items = validateResults(job.kind, parseJSON(job.state.raw), context, {
+    modelOutput: true,
+  });
+  if (job.kind === "exercise") {
+    if (
+      items.length !== context.requiredTypes.length ||
+      items.some((x, i) => x.type !== context.requiredTypes[i])
+    )
+      throw Error("本批题目数量或题型顺序不符合要求，请重试");
+    if (
+      context.concepts.some(
+        (c) => !items.some((i) => i.concepts.includes(c.id)),
+      )
+    )
+      throw Error("生成题目未覆盖所选知识点，请重试");
+    validateResults(
+      job.kind,
+      { items: [...job.state.results, ...items] },
+      job.input,
+    );
+  }
+  return items;
+}
 function prompt(job, context) {
   const summaryShape = {
     items: [
@@ -143,7 +168,8 @@ function prompt(job, context) {
         type: "single | boolean | short",
         prompt: "题干",
         options: ["选项一", "选项二"],
-        answer: "单选从0开始的索引字符串；判断true/false；简答参考要点",
+        answer:
+          '必须是字符串：单选为从0开始的索引，如"0"；判断为"true"或"false"；简答为参考要点',
         explanation: "解析（外推题包含前提与适用范围）",
         kind: "fact | extension",
         sources: ["S1"],
@@ -224,13 +250,20 @@ class LearningJobs {
       // Application checkpoints are transactional SQLite records, deliberately
       // independent of LangGraph's internal serialization and provider credentials.
       // Re-entering a node uses its last durable state; only unfinished I/O repeats.
-      if (job.status === "failed" && job.state.step === "validate")
-        job = this.store.checkpoint(id, {
-          ...job.state,
-          step: "generate",
-          raw: "",
-          attempt: job.state.attempt + 1,
-        });
+      if (job.status === "failed" && job.state.step === "validate") {
+        try {
+          // A newer validator may accept an unambiguous format in a saved draft.
+          // Check every batch rule before reusing it, including cross-batch duplicates.
+          validateBatch(job);
+        } catch {
+          job = this.store.checkpoint(id, {
+            ...job.state,
+            step: "generate",
+            raw: "",
+            attempt: job.state.attempt + 1,
+          });
+        }
+      }
       this.store.checkpoint(id, job.state, "running");
       const read = () => {
         signal.throwIfAborted();
@@ -290,27 +323,7 @@ class LearningJobs {
         })
         .addNode("validate", () => {
           const j = read(),
-            context = batchContext(j),
-            items = validateResults(j.kind, parseJSON(j.state.raw), context);
-          if (
-            j.kind === "exercise" &&
-            (items.length !== context.requiredTypes.length ||
-              items.some((x, i) => x.type !== context.requiredTypes[i]))
-          )
-            throw Error("本批题目数量或题型顺序不符合要求，请重试");
-          if (
-            j.kind === "exercise" &&
-            context.concepts.some(
-              (c) => !items.some((i) => i.concepts.includes(c.id)),
-            )
-          )
-            throw Error("生成题目未覆盖所选知识点，请重试");
-          if (j.kind === "exercise")
-            validateResults(
-              j.kind,
-              { items: [...j.state.results, ...items] },
-              j.input,
-            );
+            items = validateBatch(j);
           const batch = j.state.batch + 1,
             total =
               j.kind === "summary"

@@ -32,7 +32,7 @@ type Props = {
   locate: (anchor: Anchor) => void;
   saved: (note: Note) => void;
   clear: () => void;
-  seed?: { key: number; text?: string };
+  seed?: { key: number; text?: string; thread?: string; turn?: string };
 };
 export function AiPanel({
   doc,
@@ -72,6 +72,20 @@ export function AiPanel({
     stickToBottom = useRef(true);
   const draftVersion = useRef(0);
   const sending = useRef(false);
+  const [jumpTarget, setJumpTarget] = useState<{
+    id: string;
+    key: number;
+  } | null>(null);
+  useEffect(() => {
+    if (seed?.thread) {
+      cancelCurrent();
+      void open(
+        seed.thread,
+        true,
+        seed.turn ? { id: seed.turn, key: seed.key } : undefined,
+      );
+    }
+  }, [seed?.key]);
   useEffect(() => {
     if (!seed?.text || seedKey.current === seed.key) return;
     seedKey.current = seed.key;
@@ -125,7 +139,11 @@ export function AiPanel({
     mounted.current = true;
     let stopped = false;
     const cached = savedDraft.current;
-    if (cached?.threadId && (!seed?.text || cached.seedKey === seed.key))
+    if (
+      cached?.threadId &&
+      !seed?.thread &&
+      (!seed?.text || cached.seedKey === seed.key)
+    )
       void open(cached.threadId, true);
     window.study
       .chatThreads(doc)
@@ -136,10 +154,11 @@ export function AiPanel({
         if (!stopped) setError(String(e));
       });
     (async () => {
+      const { epoch } = await window.study.workspaceIndexStatus();
       for (let page = 1; page <= pdf.numPages; page++) {
         const blocks = await extractPage(pdf, page);
         if (stopped) return;
-        await window.study.indexPage(doc, page, blocks);
+        await window.study.workspaceIndexPage(epoch, doc, page, blocks);
         if (stopped) return;
         setIndex(page);
       }
@@ -170,6 +189,16 @@ export function AiPanel({
     if (active && messages.current && stickToBottom.current)
       messages.current.scrollTop = messages.current.scrollHeight;
   }, [turns, pending, thread?.id, active]);
+  useEffect(() => {
+    if (!jumpTarget || !active || !turns.some((t) => t.id === jumpTarget.id))
+      return;
+    const target = document.getElementById("turn-" + jumpTarget.id);
+    if (!target) return;
+    stickToBottom.current = false;
+    target.scrollIntoView({ block: "start" });
+    target.focus({ preventScroll: true });
+    setJumpTarget(null);
+  }, [jumpTarget, turns, active]);
   useEffect(() => {
     if (!selection) return;
     const current = ++generation.current;
@@ -202,10 +231,15 @@ export function AiPanel({
         if (current === generation.current && mounted.current) setBusy("");
       });
   }, [selection, doc, pdf]);
-  async function open(id: string, keepDraft = false) {
+  async function open(
+    id: string,
+    keepDraft = false,
+    target?: { id: string; key: number },
+  ) {
     const current = ++generation.current,
       draft = draftVersion.current;
     setError("");
+    setJumpTarget(null);
     setBusy("正在读取会话…");
     try {
       const [next, rows] = await Promise.all([
@@ -214,9 +248,10 @@ export function AiPanel({
       ]);
       if (current !== generation.current || !mounted.current) return;
       activeThread.current = id;
-      stickToBottom.current = true;
+      stickToBottom.current = !target;
       setThread(next);
       setTurns(rows);
+      if (target) setJumpTarget(target);
       setPending("");
       if (!keepDraft && draft === draftVersion.current) setQuestion("");
       const previous = rows.filter((t) => t.status === "complete").at(-1);
@@ -369,7 +404,12 @@ export function AiPanel({
           )}
           <div className="chat-history">
             {turns.map((turn) => (
-              <article className="chat-turn" key={turn.id}>
+              <article
+                className="chat-turn"
+                key={turn.id}
+                id={"turn-" + turn.id}
+                tabIndex={-1}
+              >
                 <p className="question">{turn.question}</p>
                 <button
                   onClick={() =>

@@ -94,5 +94,10 @@ function attachExports(handle, getLibrary, getWindow, entry) {
       busy = false;
     }
   });
+  return {
+    get busy() {
+      return busy;
+    },
+  };
 }
 module.exports = { attachExports };

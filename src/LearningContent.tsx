@@ -2,6 +2,7 @@ import { useState } from "react";
 import { WebSources } from "./AgentEvidence";
 import { AnswerContent } from "./AnswerContent";
 import { ReviewActions } from "./ReviewActions";
+import { DeleteContentButton } from "./DeleteContent";
 import type { Anchor } from "./types";
 import type {
   LearningItem,
@@ -104,6 +105,7 @@ export function LearningCard({
   }
   return (
     <article
+      id={"learning-" + item.id}
       className={"learning-card" + (item.disabled ? " disabled-item" : "")}
     >
       <small>
@@ -311,6 +313,13 @@ export function LearningCard({
             >
               修订记录
             </button>
+            <DeleteContentButton
+              kind="items"
+              ids={[item.id]}
+              names={[knowledge ? k.title : q.prompt]}
+              disabled={busy}
+              done={changed}
+            />
           </div>
         </>
       )}

@@ -8,7 +8,7 @@
 }
 .review-main fieldset legend {
   margin-bottom: 8px;
-  color: #607164;
+  color: var(--muted, #607164);
   font-size: 13px;
 }
 .review-main fieldset textarea {
@@ -16,7 +16,7 @@
   width: 100%;
   min-height: 140px;
   padding: 12px;
-  border: 1px solid #cbd4c9;
+  border: 1px solid var(--border, #cbd4c9);
   border-radius: 8px;
   resize: vertical;
 }
@@ -81,22 +81,22 @@
 .question-editor select,
 .question-editor input {
   padding: 8px 10px;
-  border: 1px solid #cbd4c9;
+  border: 1px solid var(--border, #cbd4c9);
   border-radius: 7px;
-  background: #fff;
+  background: var(--surface, #fff);
   max-width: 100%;
 }
 .review-empty {
   padding: 40px 24px;
-  background: #f0f3eb;
-  border: 1px dashed #cbd5c6;
+  background: var(--soft, #f0f3eb);
+  border: 1px dashed var(--border, #cbd5c6);
   border-radius: 12px;
-  color: #5b6b60;
+  color: var(--muted, #5b6b60);
   line-height: 1.8;
 }
 .today-review {
-  background: #e1ebdc;
-  border: 1px solid #cbdacb;
+  background: var(--soft, #e1ebdc);
+  border: 1px solid var(--border, #cbdacb);
   border-radius: 14px;
   padding: 28px;
   display: flex;
@@ -137,7 +137,7 @@
   margin: 14px 0;
   padding: 10px;
   border-radius: 7px;
-  background: #fff0ea;
+  background: var(--warning-bg, #fff0ea);
   overflow-wrap: anywhere;
 }
 .review-error button {
@@ -155,9 +155,9 @@
 }
 .review-more[open] {
   padding: 8px;
-  border: 1px solid #d4ddce;
+  border: 1px solid var(--border, #d4ddce);
   border-radius: 8px;
-  background: white;
+  background: var(--surface);
 }
 .review-more button {
   display: block;
@@ -192,7 +192,7 @@
 .review-item-actions .quiet {
   background: transparent;
   border-color: transparent;
-  color: #607164;
+  color: var(--muted, #607164);
 }
 .question-editor {
   max-height: 90vh;
@@ -212,7 +212,7 @@
   width: 100%;
   min-height: 90px;
   padding: 10px;
-  border: 1px solid #cbd4c9;
+  border: 1px solid var(--border, #cbd4c9);
   border-radius: 7px;
   resize: vertical;
 }
@@ -229,12 +229,12 @@
   max-height: 220px;
   overflow: auto;
   padding: 12px;
-  background: #f0f4ec;
+  background: var(--soft, #f0f4ec);
   margin: 10px 0;
 }
 .question-resolution {
   padding: 14px 18px;
-  background: #f0f4ec;
+  background: var(--soft, #f0f4ec);
   border-radius: 8px;
   margin: 16px 0;
 }
@@ -293,7 +293,7 @@
 .review-answer {
   margin-top: 22px;
   padding-top: 18px;
-  border-top: 1px solid #d7dfd1;
+  border-top: 1px solid var(--border, #d7dfd1);
 }
 .rating-actions {
   display: grid;
@@ -310,7 +310,7 @@
   align-items: center;
 }
 .rating-actions button:first-child {
-  border-color: #c48e7a;
+  border-color: var(--accent, #c48e7a);
 }
 .rating-actions small {
   font-size: 11px;

@@ -1,3 +1,4 @@
+const { openSettings, closeSettings } = require("./ui-settings.cjs");
 const { _electron: electron, expect } = require("@playwright/test");
 const fs = require("node:fs/promises"),
   os = require("node:os"),
@@ -55,9 +56,9 @@ const { PDFDocument } = require("pdf-lib");
           options: type === "single" ? ["Momentum change", "Mass"] : [],
           answer:
             type === "single"
-              ? "0"
+              ? 0
               : type === "boolean"
-                ? "true"
+                ? true
                 : "Momentum change $p=mv$",
           explanation: "依据 $F=ma$。 [" + source + "]",
           kind: "fact",
@@ -96,6 +97,9 @@ const { PDFDocument } = require("pdf-lib");
   await fs.writeFile(file, await pdf.save());
   async function launch() {
     app = await electron.launch({
+      cwd: process.env.STUDY_TEST_EXE
+        ? path.dirname(process.env.STUDY_TEST_EXE)
+        : undefined,
       args: [
         ...(process.env.STUDY_TEST_EXE ? [] : ["."]),
         "--user-data-dir=" + profile,
@@ -106,7 +110,7 @@ const { PDFDocument } = require("pdf-lib");
     w = await app.firstWindow();
     panel = w.locator(".learning-panel");
     w.on("pageerror", (e) => errors.push(e.message));
-    await w.getByRole("button", { name: "资料库", exact: true }).click();
+    await w.getByRole("button", { name: "全部资料", exact: true }).click();
     await w.getByRole("heading", { name: "全部资料" }).waitFor();
   }
   async function enter() {
@@ -428,10 +432,17 @@ const { PDFDocument } = require("pdf-lib");
       .getByRole("dialog")
       .getByRole("button", { name: "生成练习题", exact: true })
       .click();
+    const tasks = panel.locator(".learning-tasks");
+    await expect(tasks).not.toHaveAttribute("open", "");
+    await tasks.locator(":scope > summary").click();
+    // A periodic job refresh should respect a manually closed task list.
+    await tasks.locator(":scope > summary").click();
+    await w.waitForTimeout(2100);
+    await expect(tasks).not.toHaveAttribute("open", "");
+    await tasks.locator(":scope > summary").click();
     await expect(panel.getByRole("button", { name: "暂停生成" })).toBeVisible();
     await panel.getByRole("button", { name: "暂停生成" }).click();
-    const tasks = panel.locator(".learning-tasks");
-    if (!(await tasks.getAttribute("open")))
+    if ((await tasks.getAttribute("open")) === null)
       await tasks.locator(":scope > summary").click();
     await expect(
       panel.getByRole("button", { name: "继续 / 重试" }),
@@ -471,7 +482,7 @@ const { PDFDocument } = require("pdf-lib");
     await management
       .getByRole("button", { name: "取消编辑", exact: true })
       .click();
-    await w.getByRole("button", { name: "‹ 资料库" }).click();
+    await w.getByRole("button", { name: "‹ 全部资料" }).click();
     await app.evaluate(({ dialog }, file) => {
       dialog.showSaveDialog = async () => ({ canceled: false, filePath: file });
       dialog.showOpenDialog = async () => ({
@@ -479,10 +490,20 @@ const { PDFDocument } = require("pdf-lib");
         filePaths: [file],
       });
     }, backup);
+    await openSettings(w, "数据与备份");
     await w.getByRole("button", { name: "导出资料库备份" }).click();
-    await expect(w.getByText("备份已导出")).toBeVisible();
+    await expect(w.locator(".settings-feedback")).toContainText("备份已导出");
+    await closeSettings(w);
+    await openSettings(w, "数据与备份");
     await w.getByRole("button", { name: "从备份恢复" }).click();
-    await expect(w.getByText("已打开恢复的资料库")).toBeVisible();
+    await w
+      .getByRole("alertdialog", { name: "从备份恢复", exact: true })
+      .getByRole("button", { name: "选择备份文件", exact: true })
+      .click();
+    await expect(w.locator(".settings-feedback")).toContainText(
+      "已打开恢复的资料库",
+    );
+    await closeSettings(w);
     await enter();
     await w.getByRole("button", { name: "知识点", exact: true }).click();
     await expect(panel.getByText(/个人修订/)).toBeVisible();

@@ -1,3 +1,4 @@
+const { openSettings, closeSettings } = require("./ui-settings.cjs");
 const { _electron: electron, expect } = require("@playwright/test");
 const fs = require("node:fs/promises"),
   os = require("node:os"),
@@ -88,7 +89,7 @@ const { PDFDocument } = require("pdf-lib");
     });
     const w = await app.firstWindow();
     w.on("pageerror", (e) => console.error(e.message));
-    await w.getByRole("button", { name: "资料库", exact: true }).click();
+    await w.getByRole("button", { name: "全部资料", exact: true }).click();
     await w.getByRole("heading", { name: "全部资料" }).waitFor();
     return w;
   }
@@ -120,7 +121,7 @@ const { PDFDocument } = require("pdf-lib");
   }
   try {
     let w = await launch();
-    await w.getByRole("button", { name: "AI 模型设置" }).click();
+    await openSettings(w, "AI 服务");
     await w.getByLabel("模型厂商").selectOption("custom");
     await w.getByLabel("接口地址", { exact: true }).fill(endpoint);
     await w.getByLabel("API Key", { exact: true }).fill("test-secret-only");
@@ -184,7 +185,7 @@ const { PDFDocument } = require("pdf-lib");
     delay = false;
     delay = true;
     await ask(w, "Leaving document test");
-    await w.getByRole("button", { name: "‹ 资料库" }).click();
+    await w.getByRole("button", { name: "‹ 全部资料" }).click();
     await w.getByRole("button", { name: "继续阅读 →" }).click();
     await w.getByRole("button", { name: "AI 问答", exact: true }).click();
     await w.getByLabel("历史会话").selectOption({ index: 1 });
@@ -206,12 +207,14 @@ const { PDFDocument } = require("pdf-lib");
       imageUrl,
     );
     await expect(w.locator(".answer")).toContainText("加速度");
-    await w.getByRole("button", { name: "‹ 资料库" }).click();
+    await w.getByRole("button", { name: "‹ 全部资料" }).click();
     await app.evaluate(({ dialog }, file) => {
       dialog.showSaveDialog = async () => ({ canceled: false, filePath: file });
     }, backup);
+    await openSettings(w, "数据与备份");
     await w.getByRole("button", { name: "导出资料库备份" }).click();
-    await expect(w.getByRole("status")).toContainText("备份已导出");
+    await expect(w.locator(".settings-feedback")).toContainText("备份已导出");
+    await closeSettings(w);
     await app.close();
     app = null;
     w = await launch();
@@ -219,15 +222,23 @@ const { PDFDocument } = require("pdf-lib");
     await w.getByRole("button", { name: "AI 问答", exact: true }).click();
     await w.getByLabel("历史会话").selectOption({ index: 1 });
     await expect(w.locator(".answer")).toContainText("加速度");
-    await w.getByRole("button", { name: "‹ 资料库" }).click();
+    await w.getByRole("button", { name: "‹ 全部资料" }).click();
     await app.evaluate(({ dialog }, file) => {
       dialog.showOpenDialog = async () => ({
         canceled: false,
         filePaths: [file],
       });
     }, backup);
+    await openSettings(w, "数据与备份");
     await w.getByRole("button", { name: "从备份恢复" }).click();
-    await expect(w.getByRole("status")).toContainText("已打开恢复的资料库");
+    await w
+      .getByRole("alertdialog", { name: "从备份恢复", exact: true })
+      .getByRole("button", { name: "选择备份文件", exact: true })
+      .click();
+    await expect(w.locator(".settings-feedback")).toContainText(
+      "已打开恢复的资料库",
+    );
+    await closeSettings(w);
     await w.getByRole("button", { name: "继续阅读 →" }).click();
     await w.getByRole("button", { name: "AI 问答", exact: true }).click();
     await w.getByLabel("历史会话").selectOption({ index: 1 });

@@ -63,7 +63,7 @@ test("疑问保存原始摘要、支持独立问题和解决后重开，拒绝�
     /定位/,
   );
 });
-test("schema 5 备份保留复习和疑问，损坏算法状态拒绝并清理候选库", async (t) => {
+test("schema 6 备份保留复习和疑问，损坏算法状态拒绝并清理候选库", async (t) => {
   const f = fixture(t),
     c = f.review.enroll(f.item("summary").id);
   const run = f.review.start({});
@@ -78,7 +78,7 @@ test("schema 5 备份保留复习和疑问，损坏算法状态拒绝并清理�
   const restored = await restoreBackup(file, path.join(f.root, "restored"));
   assert.equal(
     restored.db.prepare("PRAGMA user_version").get().user_version,
-    5,
+    6,
   );
   assert.equal(
     restored.db.prepare("SELECT count(*) n FROM review_events").get().n,

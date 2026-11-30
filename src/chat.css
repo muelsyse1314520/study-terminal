@@ -14,7 +14,7 @@
 .chat-header {
   flex: none;
   padding: 14px 14px 10px;
-  border-bottom: 1px solid #d8dfd3;
+  border-bottom: 1px solid var(--border, #d8dfd3);
 }
 .chat-header h2 {
   font-size: 18px;
@@ -49,10 +49,10 @@
   margin: 32px 4px;
   font-size: 13px;
   line-height: 1.8;
-  color: #657264;
+  color: var(--muted, #657264);
 }
 .chat-empty strong {
-  color: #345746;
+  color: var(--accent-text, #345746);
 }
 .chat-empty p {
   margin-top: 8px;
@@ -62,9 +62,9 @@
   position: relative;
   margin: 0 10px 10px;
   padding: 10px;
-  border: 1px solid #bfcfbd;
+  border: 1px solid var(--border, #bfcfbd);
   border-radius: 10px;
-  background: #fff;
+  background: var(--surface, #fff);
   box-shadow: 0 2px 8px #183e2010;
 }
 .ai-panel .chat-composer textarea {
@@ -84,14 +84,14 @@
   outline: 0;
 }
 .chat-composer:focus-within {
-  border-color: #418b6c;
+  border-color: var(--accent, #418b6c);
   box-shadow: 0 0 0 1px #418b6c33;
 }
 .ai-panel .chat-composer .source-card {
   margin: 0 0 4px;
   padding: 6px 8px;
   font-size: 11px;
-  background: #f0f5eb;
+  background: var(--soft, #f0f5eb);
 }
 .source-card summary {
   cursor: pointer;
@@ -122,7 +122,7 @@
 }
 .composer-hint {
   font-size: 11px;
-  color: #72816e;
+  color: var(--muted, #72816e);
   margin: 0 0 4px;
 }
 .chat-model-row {
@@ -136,13 +136,13 @@
   font-size: 10px;
   gap: 3px;
   min-width: 0;
-  color: #62745e;
+  color: var(--muted, #62745e);
 }
 .ai-panel .chat-model-row select {
   padding: 4px 3px;
   font-size: 11px;
   height: 29px;
-  background: #f7f9f4;
+  background: var(--surface, #f7f9f4);
   text-overflow: ellipsis;
 }
 .refresh-models {
@@ -161,7 +161,7 @@
   overflow: auto;
 }
 .model-warning {
-  color: #835b21;
+  color: var(--warning, #835b21);
 }
 .composer-actions {
   display: flex;
@@ -186,7 +186,7 @@
 .composer-status {
   font-size: 11px;
   margin: 5px 0 0;
-  color: #667861;
+  color: var(--muted, #667861);
 }
 .composer-error {
   max-height: 48px;
@@ -225,15 +225,15 @@
 }
 .resize-handle {
   touch-action: none;
-  background: #e3eadf;
+  background: var(--soft, #e3eadf);
   flex-shrink: 0;
   position: relative;
   outline-offset: -2px;
 }
 .resize-handle:hover,
 .resize-handle:focus-visible {
-  background: #7cae93;
-  outline: 2px solid #326b52;
+  background: var(--primary, #7cae93);
+  outline: 2px solid var(--accent, #326b52);
 }
 .resize-x {
   width: 7px;
@@ -270,7 +270,7 @@
 .answer pre {
   overflow: auto;
   white-space: pre;
-  background: #f0f3ed;
+  background: var(--soft, #f0f3ed);
   padding: 10px;
   border-radius: 5px;
 }
@@ -285,11 +285,11 @@
 }
 .answer th,
 .answer td {
-  border: 1px solid #cdd6c8;
+  border: 1px solid var(--border, #cdd6c8);
   padding: 5px 8px;
 }
 .answer blockquote {
-  border-left: 3px solid #94af91;
+  border-left: 3px solid var(--border, #94af91);
   margin: 8px 0;
   padding-left: 10px;
 }

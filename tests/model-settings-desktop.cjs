@@ -1,3 +1,4 @@
+const { openSettings, closeSettings } = require("./ui-settings.cjs");
 const { _electron: electron, expect } = require("@playwright/test");
 const fs = require("node:fs/promises"),
   path = require("node:path"),
@@ -56,9 +57,9 @@ const fs = require("node:fs/promises"),
       timeout: 60000,
     });
     const w = await app.firstWindow();
-    await w.getByRole("button", { name: "资料库", exact: true }).click();
+    await w.getByRole("button", { name: "全部资料", exact: true }).click();
     await w.getByRole("heading", { name: "全部资料" }).waitFor();
-    await w.getByRole("button", { name: "AI 模型设置" }).click();
+    await openSettings(w, "AI 服务");
     return w;
   }
   try {

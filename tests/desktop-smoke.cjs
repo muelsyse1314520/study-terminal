@@ -1,3 +1,4 @@
+const { openSettings, closeSettings } = require("./ui-settings.cjs");
 /* Run with node tests/desktop-smoke.cjs after build and prepare:office. */
 const { _electron: electron, expect } = require("@playwright/test");
 const { execFileSync } = require("node:child_process");
@@ -42,7 +43,7 @@ const { PDFDocument } = require("pdf-lib");
     });
     const w = await app.firstWindow();
     w.on("pageerror", console.error);
-    await w.getByRole("button", { name: "资料库", exact: true }).click();
+    await w.getByRole("button", { name: "全部资料", exact: true }).click();
     await w.getByRole("heading", { name: "全部资料" }).waitFor();
     return w;
   }
@@ -95,10 +96,10 @@ const { PDFDocument } = require("pdf-lib");
       .toBeLessThan(0.12);
     await w.getByRole("button", { name: "跳至第 2 页" }).click();
     await expect(w.getByLabel("页码")).toHaveValue("2");
-    await w.getByRole("button", { name: "‹ 资料库" }).click();
+    await w.getByRole("button", { name: "‹ 全部资料" }).click();
     await add(w, pdfFile);
     await expect(w.locator(".textLayer")).toContainText("PDF import sample");
-    await w.getByRole("button", { name: "‹ 资料库" }).click();
+    await w.getByRole("button", { name: "‹ 全部资料" }).click();
     await add(w, file);
     await w.getByRole("button", { name: "下一页 ›" }).click();
     await expect(w.locator(".textLayer")).toContainText("Acceleration");
@@ -113,13 +114,15 @@ const { PDFDocument } = require("pdf-lib");
     await w.getByLabel("缩放").selectOption("1.5");
     await w.getByRole("button", { name: "旋转 ↻" }).click();
     await expect(w.locator(".overlay rect")).toHaveCount(1);
-    await w.getByRole("button", { name: "‹ 资料库" }).click();
+    await w.getByRole("button", { name: "‹ 全部资料" }).click();
     await fs.rename(file, file + ".moved");
     await app.evaluate(({ dialog }, f) => {
       dialog.showSaveDialog = async () => ({ canceled: false, filePath: f });
     }, copy);
+    await openSettings(w, "数据与备份");
     await w.getByRole("button", { name: "导出资料库备份" }).click();
-    await expect(w.getByRole("status")).toContainText("备份已导出");
+    await expect(w.locator(".settings-feedback")).toContainText("备份已导出");
+    await closeSettings(w);
     await app.close();
     app = null;
     w = await launch();
@@ -162,10 +165,18 @@ const { PDFDocument } = require("pdf-lib");
     await w.mouse.move(px + 40, py);
     await w.mouse.up();
     await expect(w.locator(".overlay g polyline")).toHaveCount(1);
-    await w.getByRole("button", { name: "‹ 资料库" }).click();
+    await w.getByRole("button", { name: "‹ 全部资料" }).click();
     await choose(copy);
+    await openSettings(w, "数据与备份");
     await w.getByRole("button", { name: "从备份恢复" }).click();
-    await expect(w.getByRole("status")).toContainText("已打开恢复的资料库");
+    await w
+      .getByRole("alertdialog", { name: "从备份恢复", exact: true })
+      .getByRole("button", { name: "选择备份文件", exact: true })
+      .click();
+    await expect(w.locator(".settings-feedback")).toContainText(
+      "已打开恢复的资料库",
+    );
+    await closeSettings(w);
     await expect(w.locator(".doc")).toHaveCount(3);
     console.log(
       "PASS: PDF/PPTX import, text selection, highlight, underline, box, freehand, zoom/rotation, resume, backup/restore",

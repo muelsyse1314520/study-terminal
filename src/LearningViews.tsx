@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Anchor } from "./types";
 import type {
   LearningItem,
@@ -7,6 +7,8 @@ import type {
   Knowledge,
 } from "./learning-types";
 import { LearningCard } from "./LearningContent";
+import { ItemSelection } from "./DeleteContent";
+import { useLocalFlag } from "./useLocalFlag";
 const title = (j?: LearningJob) =>
   j
     ? j.input.options.title ||
@@ -30,8 +32,13 @@ export function KnowledgeView({
   changed,
   generate,
 }: Common) {
+  const [outlineCollapsed, setOutlineCollapsed] = useLocalFlag(
+    "study-knowledge-outline-collapsed",
+  );
   const [exporting, setExporting] = useState(false),
     [message, setMessage] = useState("");
+  const [selected, setSelected] = useState<string[]>([]);
+  useEffect(() => setSelected([]), [filter, items]);
   const visible = items.filter((i) => !filter || i.job === filter);
   const enabled = visible.filter((i) => !i.disabled);
   async function download(format: "pdf" | "md") {
@@ -54,7 +61,17 @@ export function KnowledgeView({
   }
   return (
     <div className="knowledge-layout">
-      <nav className="knowledge-outline" aria-label="知识点目录">
+      <nav
+        className="knowledge-outline"
+        aria-label="知识点目录"
+        hidden={outlineCollapsed}
+      >
+        <button
+          onClick={() => setOutlineCollapsed(true)}
+          aria-expanded={!outlineCollapsed}
+        >
+          收起目录
+        </button>
         <small>总结目录</small>
         <button
           className={!filter ? "chosen" : ""}
@@ -93,6 +110,15 @@ export function KnowledgeView({
       </nav>
       <div className="knowledge-scroll">
         <div className="knowledge-document">
+          {outlineCollapsed && (
+            <button
+              className="outline-toggle"
+              aria-expanded={false}
+              onClick={() => setOutlineCollapsed(false)}
+            >
+              展开目录
+            </button>
+          )}
           <header className="document-heading">
             <div>
               <small>复习提纲 · {visible.length} 个知识点</small>
@@ -118,6 +144,12 @@ export function KnowledgeView({
               </button>
             </div>
           </header>
+          <ItemSelection
+            ids={visible.map((i) => i.id)}
+            selected={selected}
+            setSelected={setSelected}
+            done={changed}
+          />
           {message && (
             <p role="status" className="learning-notice">
               {message}
@@ -156,6 +188,21 @@ export function KnowledgeView({
                 display: !filter || item.job === filter ? "block" : "none",
               }}
             >
+              <label className="item-select">
+                <input
+                  type="checkbox"
+                  aria-label={"选择知识点 " + (item.payload as Knowledge).title}
+                  checked={selected.includes(item.id)}
+                  onChange={(e) =>
+                    setSelected((s) =>
+                      e.target.checked
+                        ? [...s, item.id]
+                        : s.filter((id) => id !== item.id),
+                    )
+                  }
+                />
+                选择
+              </label>
               <LearningCard item={item} locate={locate} changed={changed} />
             </section>
           ))}
@@ -175,12 +222,19 @@ export function ExerciseSets({
   sessions,
   start,
   resume,
+  target,
 }: {
   sessions: PracticeSession[];
   start: (ids: string[]) => void;
   resume: (id: string) => void;
+  target?: { key: number; id: string };
 } & Common) {
   const [section, setSection] = useState<"sets" | "history" | "manage">("sets");
+  const [selected, setSelected] = useState<string[]>([]);
+  useEffect(() => setSelected([]), [filter, items]);
+  useEffect(() => {
+    if (target) setSection("manage");
+  }, [target?.key]);
   const active = sessions.filter((s) => s.status !== "complete"),
     completed = sessions.filter((s) => s.status === "complete");
   return (
@@ -334,6 +388,14 @@ export function ExerciseSets({
               ))}
           </select>
         </label>
+        <ItemSelection
+          ids={items
+            .filter((i) => !filter || i.job === filter)
+            .map((i) => i.id)}
+          selected={selected}
+          setSelected={setSelected}
+          done={changed}
+        />
         {items.map((item) => (
           <div
             key={item.id}
@@ -341,6 +403,21 @@ export function ExerciseSets({
               display: !filter || item.job === filter ? "block" : "none",
             }}
           >
+            <label className="item-select">
+              <input
+                type="checkbox"
+                aria-label={"选择题目 " + item.id}
+                checked={selected.includes(item.id)}
+                onChange={(e) =>
+                  setSelected((s) =>
+                    e.target.checked
+                      ? [...s, item.id]
+                      : s.filter((id) => id !== item.id),
+                  )
+                }
+              />
+              选择题目
+            </label>
             <LearningCard item={item} locate={locate} changed={changed} />
           </div>
         ))}
@@ -357,19 +434,25 @@ export function GenerationTasks({
   busy: boolean;
   action: (fn: () => Promise<unknown>) => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const pending = jobs.filter(
+    (j) => j.status === "failed" || j.status === "paused",
+  ).length;
   return (
     <details
       className="learning-tasks"
-      open={jobs.some((j) => j.status === "running" || j.status === "ready")}
+      open={open}
+      onToggle={(e) => setOpen(e.currentTarget.open)}
     >
       <summary>
         生成任务 {jobs.length}
         {jobs.some((j) => j.status === "running") ? " · 正在生成" : ""}
+        {pending > 0 ? ` · ${pending} 项待处理` : ""}
       </summary>
       <div>
         {jobs.map((j) => (
           <article className="learning-task" key={j.id}>
-            <div>
+            <div className="learning-task-info">
               <strong>{title(j)}</strong>
               <small>{j.config.model}</small>
               <p role="status">
@@ -398,8 +481,10 @@ export function GenerationTasks({
               </button>
             ) : (
               j.status !== "complete" && (
-                <div>
-                  <small>未完成请求可能再次计费，使用任务原模型设置。</small>
+                <div className="learning-task-actions">
+                  <small>
+                    优先复核已保存草稿；需要重新请求时，沿用任务原模型并可能计费。
+                  </small>
                   <button
                     disabled={busy}
                     onClick={() =>
@@ -412,7 +497,7 @@ export function GenerationTasks({
               )
             )}
             {j.status === "failed" && j.state.raw && (
-              <details>
+              <details className="learning-task-draft">
                 <summary>未通过校验的草稿</summary>
                 <pre>{j.state.raw}</pre>
               </details>

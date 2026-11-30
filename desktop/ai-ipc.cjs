@@ -60,9 +60,6 @@ function attachAI(handle, getLibrary, root) {
       };
     }
   });
-  handle("indexPage", (doc, page, blocks) =>
-    getLibrary().indexPage(doc, page, blocks),
-  );
   handle("chatCreate", (doc, anchor, image) =>
     getLibrary().createThread(doc, anchor, image),
   );

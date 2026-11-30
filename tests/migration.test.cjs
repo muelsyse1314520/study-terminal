@@ -6,7 +6,7 @@ const fs = require("node:fs"),
 const { DatabaseSync } = require("node:sqlite"),
   { createHash } = require("node:crypto");
 const { Library, restoreBackup } = require("../desktop/library.cjs");
-for (const version of [1, 2, 3, 4])
+for (const version of [1, 2, 3, 4, 5])
   for (const lineEnding of ["LF", "CRLF"]) {
     test(`schema ${version} 资料库升级、快照恢复及损坏校验 [${lineEnding}]`, async (t) => {
       const root = fs.mkdtempSync(path.join(os.tmpdir(), "study-v1-"));
@@ -67,7 +67,7 @@ for (const version of [1, 2, 3, 4])
       assert.equal(lib.document("old").zoom, 1.5);
       assert.deepEqual(lib.pdf("old"), bytes);
       assert.equal(lib.notes("old")[0].body, "保留的笔记");
-      assert.equal(lib.db.prepare("PRAGMA user_version").get().user_version, 5);
+      assert.equal(lib.db.prepare("PRAGMA user_version").get().user_version, 6);
       const backups = fs
         .readdirSync(directory)
         .filter((f) => f.endsWith(".studybackup"));

@@ -104,6 +104,9 @@ const { PDFDocument } = require("pdf-lib");
   await fs.writeFile(file, await pdf.save());
   async function launch() {
     app = await electron.launch({
+      cwd: process.env.STUDY_TEST_EXE
+        ? path.dirname(process.env.STUDY_TEST_EXE)
+        : undefined,
       args: [
         ...(process.env.STUDY_TEST_EXE ? [] : ["."]),
         "--user-data-dir=" + profile,
@@ -113,7 +116,7 @@ const { PDFDocument } = require("pdf-lib");
     });
     w = await app.firstWindow();
     w.on("pageerror", (e) => errors.push(e.message));
-    await w.getByRole("button", { name: "资料库", exact: true }).click();
+    await w.getByRole("button", { name: "全部资料", exact: true }).click();
     await w.getByRole("heading", { name: "全部资料" }).waitFor();
   }
   try {

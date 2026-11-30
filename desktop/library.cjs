@@ -5,6 +5,7 @@ const { randomUUID, createHash } = require("node:crypto");
 
 const { learningSchema } = require("./learning-schema.cjs");
 const { reviewSchema } = require("./review-schema.cjs");
+const { workspaceSchema } = require("./workspace-schema.cjs");
 const runSchema = `ALTER TABLE ai_turns ADD COLUMN run TEXT NOT NULL DEFAULT '{}'; PRAGMA user_version=4;`;
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const schema = `
@@ -67,6 +68,9 @@ class Library {
     this.file = path.join(directory, "library.sqlite");
     const fresh = !fs.existsSync(this.file);
     this.db = new DatabaseSync(this.file);
+    this.db.function("study_lower", { deterministic: true }, (value) =>
+      String(value ?? "").toLowerCase(),
+    );
     try {
       this.db.exec("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON");
       if (fresh)
@@ -77,18 +81,19 @@ class Library {
             learningSchema +
             runSchema +
             reviewSchema +
+            workspaceSchema +
             "COMMIT",
         );
       if (
         this.db.prepare("PRAGMA application_id").get().application_id !==
           1398035780 ||
-        ![1, 2, 3, 4, 5].includes(
+        ![1, 2, 3, 4, 5, 6].includes(
           this.db.prepare("PRAGMA user_version").get().user_version,
         )
       )
         throw Error("资料库格式不受支持");
       const version = this.db.prepare("PRAGMA user_version").get().user_version;
-      if (version < 5) {
+      if (version < 6) {
         this.db
           .prepare("VACUUM INTO ?")
           .run(
@@ -100,9 +105,11 @@ class Library {
               (version === 1 ? aiSchema : "") +
               (version < 3 ? learningSchema : "") +
               (version < 4 ? runSchema : "") +
-              reviewSchema,
+              (version < 5 ? reviewSchema : "") +
+              workspaceSchema,
           );
-          require("./exercise-attempts.cjs").importHistory(this.db);
+          if (version < 5)
+            require("./exercise-attempts.cjs").importHistory(this.db);
           this.db.exec("COMMIT");
         } catch (error) {
           this.db.exec("ROLLBACK");
@@ -443,7 +450,12 @@ async function restoreBackup(source, directory) {
     const reference = new DatabaseSync(":memory:");
     try {
       reference.exec(
-        schema + aiSchema + learningSchema + runSchema + reviewSchema,
+        schema +
+          aiSchema +
+          learningSchema +
+          runSchema +
+          reviewSchema +
+          workspaceSchema,
       );
       const signatures =
         "SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name";
@@ -504,6 +516,7 @@ async function restoreBackup(source, directory) {
     }
     require("./learning-backup.cjs").validateLearningBackup(library);
     await require("./review-backup.cjs").validateReviewBackup(library);
+    require("./workspace-store.cjs").validateWorkspace(library);
     return library;
   } catch (error) {
     library?.close();
@@ -512,7 +525,7 @@ async function restoreBackup(source, directory) {
         force: true,
       });
     for (const name of fs.readdirSync(directory))
-      if (/^library\.sqlite\.v[1234]-[\da-f-]+\.studybackup$/.test(name))
+      if (/^library\.sqlite\.v[12345]-[\da-f-]+\.studybackup$/.test(name))
         fs.rmSync(path.join(directory, name));
     fs.rmdirSync(directory);
     throw error;

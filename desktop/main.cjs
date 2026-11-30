@@ -40,6 +40,13 @@ if (!app.requestSingleInstanceLock()) {
           return fn(...args);
         });
       }
+      const workspace = require("./workspace-ipc.cjs").attachWorkspace(
+        handle,
+        () => library,
+        root,
+        () => win,
+        () => !maintenance,
+      );
       ai = require("./ai-ipc.cjs").attachAI(handle, () => library, root);
       learning = require("./learning-ipc.cjs").attachLearning(
         handle,
@@ -53,12 +60,61 @@ if (!app.requestSingleInstanceLock()) {
         ai.settings,
         () => !maintenance && !activeImport,
       );
-      require("./export-ipc.cjs").attachExports(
+      const exports = require("./export-ipc.cjs").attachExports(
         handle,
         () => library,
         () => win,
         entry,
       );
+      const { UpdateService, readRelease } = require("./updater.cjs");
+      const updater = require("electron-updater").autoUpdater;
+      const updates = new UpdateService({
+        updater,
+        currentVersion: app.getVersion(),
+        supported: app.isPackaged && process.platform === "win32",
+        loadRelease: () => readRelease(require("electron").net.fetch),
+        verifyInstaller: async () => {
+          if (!updater.installerPath)
+            throw Error("更新文件已丢失，请重新打开软件后检查版本");
+          await fsp.access(updater.installerPath, fs.constants.R_OK);
+        },
+        canInstall: () =>
+          !maintenance &&
+          !activeImport &&
+          !exports.busy &&
+          !ai.running.size &&
+          !learning.running.size &&
+          !learning.assessments.running.size &&
+          !review.assessments.running.size,
+        // The trusted application window confirms in its themed dialog before
+        // invoking updateInstall; the service still checks running tasks/cache.
+        confirmInstall: async () => true,
+      });
+      handle("updateStatus", () => updates.status());
+      handle("updateCheck", () => updates.check());
+      handle("updateDownload", () => updates.download());
+      handle("updateCancel", () => updates.cancel());
+      handle("updateInstall", (confirmed) => {
+        if (confirmed !== true) throw Error("请先确认重启安装更新");
+        return updates.install();
+      });
+      handle("contentDelete", (kind, ids) => {
+        if (
+          maintenance ||
+          activeImport ||
+          exports.busy ||
+          ai.running.size ||
+          learning.running.size ||
+          learning.assessments.running.size ||
+          review.assessments.running.size
+        )
+          throw Error("请等待导入、AI 生成、判分或导出任务完成后再删除");
+        return require("./delete-content.cjs").deleteContent(
+          library,
+          kind,
+          ids,
+        );
+      });
       handle("list", () => library.list());
       handle("pdf", (id) => library.pdf(id));
       handle("notes", (id) => library.notes(id));
@@ -155,6 +211,7 @@ if (!app.requestSingleInstanceLock()) {
           if (path.extname(out.filePath).toLowerCase() !== ".studybackup")
             throw Error("请选择 .studybackup 备份文件名");
           await library.exportBackup(out.filePath);
+          workspace.recordBackup();
           return true;
         } finally {
           maintenance = false;

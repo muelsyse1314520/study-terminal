@@ -94,6 +94,125 @@ test("生成内容校验拒绝伪造引用、重复选项、答案越界与未�
       validateResults("exercise", { items: [{ ...question, ...change }] }, ctx),
     );
 });
+test("JSON 布尔答案和整数索引兼容，持久化答案仍为字符串", () => {
+  const ctx = {
+    sources: [{ id: "S1" }],
+    concepts: [],
+    options: { extrapolate: false, types: ["single", "boolean", "short"] },
+  };
+  for (const value of [true, false]) {
+    const input = { ...question, type: "boolean", options: [], answer: value };
+    assert.equal(
+      validateResults("exercise", { items: [input] }, ctx, {
+        modelOutput: true,
+      })[0].answer,
+      String(value),
+    );
+    assert.throws(
+      () => validateResults("exercise", { items: [input] }, ctx),
+      /参考答案/,
+      "stored/backup payloads must remain strict",
+    );
+    assert.equal(
+      input.answer,
+      value,
+      "normalization must not mutate the draft",
+    );
+  }
+  assert.equal(
+    validateResults("exercise", { items: [{ ...question, answer: 0 }] }, ctx, {
+      modelOutput: true,
+    })[0].answer,
+    "0",
+  );
+  for (const change of [
+    { answer: -1 },
+    { answer: 2 },
+    { answer: 0.5 },
+    { answer: "A" },
+    { answer: true },
+    { type: "boolean", options: [], answer: 0 },
+    { type: "short", options: [], answer: false },
+    { answer: 0, sources: ["S99"] },
+  ])
+    assert.throws(() =>
+      validateResults(
+        "exercise",
+        { items: [{ ...question, ...change }] },
+        ctx,
+        { modelOutput: true },
+      ),
+    );
+});
+
+test("旧失败草稿在本机重新校验后恢复，false 正确判分且不会重发已取得的批次", async (t) => {
+  const f = setup(t),
+    s = f.store;
+  const j = s.create(
+    f.doc.id,
+    "exercise",
+    {
+      start: 1,
+      end: 1,
+      count: 3,
+      types: ["single", "boolean", "short"],
+      extrapolate: false,
+    },
+    config,
+  );
+  const items = [
+    question,
+    {
+      ...question,
+      type: "boolean",
+      prompt: "判断冲量是否等于质量？",
+      options: [],
+      answer: false,
+    },
+    {
+      ...question,
+      type: "short",
+      prompt: "解释冲量",
+      options: [],
+      answer: "动量变化",
+    },
+  ];
+  s.checkpoint(
+    j.id,
+    { ...j.state, step: "validate", raw: JSON.stringify({ items }) },
+    "failed",
+    "参考答案无效",
+  );
+  f.reopen();
+  let calls = 0,
+    settingsReads = 0;
+  const runner = new LearningJobs(
+    f.get,
+    {
+      load: () => {
+        settingsReads++;
+        throw Error("不应读取模型设置");
+      },
+    },
+    async () => {
+      calls++;
+      throw Error("不应重新请求模型");
+    },
+  );
+  await runner.run(j.id);
+  assert.equal(s.job(j.id).status, "complete", s.job(j.id).error);
+  assert.equal(calls, 0);
+  assert.equal(settingsReads, 0);
+  const q = s
+    .items(f.doc.id, "exercise")
+    .find((i) => i.payload.type === "boolean");
+  assert.equal(q.payload.answer, "false");
+  const p = s.startPractice(f.doc.id, [q.id]);
+  assert.equal(s.answer(p.id, q.id, "false", true).answers[q.id].correct, true);
+  await runner.run(j.id);
+  assert.equal(s.items(f.doc.id, "exercise").length, 3);
+});
+
 test("任务完成幂等、修订与作答快照、备份及重启继续", async (t) => {
   const f = setup(t),
     s = f.store;

@@ -1,5 +1,7 @@
 import type { LearningAPI } from "./learning-types";
 import type { ReviewAPI } from "./review-types";
+import type { WorkspaceAPI } from "./workspace-types";
+import type { UpdateAPI } from "./update-types";
 export type Point = [number, number];
 export type Kind = "highlight" | "underline" | "box" | "ink";
 export type Mode = Kind | "read" | "ask-text" | "ask-box";
@@ -144,7 +146,13 @@ export const labels: Record<Kind, string> = {
 declare global {
   interface Window {
     study: LearningAPI &
+      UpdateAPI &
+      WorkspaceAPI &
       ReviewAPI & {
+        contentDelete(
+          kind: "documents" | "items",
+          ids: string[],
+        ): Promise<{ documents: number; items: number }>;
         list(): Promise<Doc[]>;
         pdf(id: string): Promise<Uint8Array>;
         notes(id: string): Promise<Note[]>;
@@ -186,11 +194,6 @@ declare global {
         modelTest(
           kind: Capability,
         ): Promise<{ ok: boolean; message: string; settings: ModelSettings }>;
-        indexPage(
-          doc: string,
-          page: number,
-          blocks: { text: string; anchor: Anchor }[],
-        ): Promise<void>;
         chatCreate(
           doc: string,
           anchor: Anchor | null,

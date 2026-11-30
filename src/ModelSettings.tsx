@@ -13,7 +13,13 @@ const emptyInfo: ModelInfo = {
   source: "unknown",
   inputModalities: [],
 };
-export function ModelSettings({ close }: { close: () => void }) {
+export function ModelSettings({
+  close,
+  embedded = false,
+}: {
+  close: () => void;
+  embedded?: boolean;
+}) {
   const [data, setData] = useState<Settings | null>(null),
     [key, setKey] = useState(""),
     [clearKey, setClearKey] = useState(false);
@@ -237,10 +243,10 @@ export function ModelSettings({ close }: { close: () => void }) {
     (m.id + " " + m.name).toLowerCase().includes(query.toLowerCase()),
   );
   return (
-    <div className="veil">
+    <div className={embedded ? "embedded-model" : "veil"}>
       <section
-        className="modal model-settings"
-        role="dialog"
+        className={embedded ? "model-settings" : "modal model-settings"}
+        role={embedded ? undefined : "dialog"}
         aria-label="模型设置"
       >
         <h2>AI 模型设置</h2>
