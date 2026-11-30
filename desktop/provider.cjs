@@ -70,6 +70,10 @@ class Settings {
   load() {
     const data = this.raw();
     if (!data) throw Error("请先配置并保存 AI 模型");
+    if (!data.credentialId) {
+      data.credentialId = randomUUID();
+      this.write(data);
+    }
     let key = "";
     try {
       if (data.secret)
@@ -225,6 +229,12 @@ class Settings {
       model: model.trim(),
       adapter,
       secret,
+      credentialId:
+        previous?.endpoint === endpoint &&
+        previous?.secret === secret &&
+        previous?.credentialId
+          ? previous.credentialId
+          : randomUUID(),
       reasoning,
       modelInfo,
       revision: randomUUID(),
@@ -283,9 +293,12 @@ async function completion(
         404: "接口或模型不存在，请检查地址和模型名",
         429: "请求过于频繁或额度不足，请稍后重试",
       };
-      throw Error(
-        messages[res.status] ||
-          "接口返回 HTTP " + res.status + "，请检查模型功能和服务状态",
+      throw Object.assign(
+        Error(
+          messages[res.status] ||
+            "接口返回 HTTP " + res.status + "，请检查模型功能和服务状态",
+        ),
+        { status: res.status },
       );
     }
     const data = await readResponse(res),

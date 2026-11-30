@@ -109,7 +109,8 @@ function validateResults(kind, data, context, { modelOutput = false } = {}) {
       if (webRefs.some((id) => !allowedWeb.has(id)))
         throw Error("网络引用不属于本任务");
       if (
-        (context.options.search ||
+        ((context.options.search &&
+          context.options.searchMode !== "optional") ||
           (item.concepts || []).some((id) =>
             (context.concepts || []).some(
               (c) => c.id === id && c.webSources?.length,

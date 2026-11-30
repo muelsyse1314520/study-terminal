@@ -111,12 +111,15 @@ export function UpdateSettings({ active }: { active: boolean }) {
               <button
                 disabled={
                   !!working ||
+                  (state.nextCheckAt || 0) > Date.now() ||
                   state.phase === "downloaded" ||
                   state.phase === "installFailed"
                 }
                 onClick={() => void action("updateCheck")}
               >
-                检查更新
+                {(state.nextCheckAt || 0) > Date.now()
+                  ? `稍后检查（${Math.ceil(((state.nextCheckAt || 0) - Date.now()) / 1000)}秒）`
+                  : "检查更新"}
               </button>
               {state.phase === "available" && (
                 <button
@@ -150,6 +153,9 @@ export function UpdateSettings({ active }: { active: boolean }) {
           {state.release && (
             <section className="settings-card update-notes">
               <h3>v{state.release.version} 更新说明</h3>
+              {state.release.warning && (
+                <p role="status">{state.release.warning}</p>
+              )}
               {state.release.date && (
                 <small>
                   {new Date(state.release.date).toLocaleDateString("zh-CN")}

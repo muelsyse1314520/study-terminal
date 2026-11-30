@@ -17,6 +17,7 @@ export type UpdateState = {
     notes: string;
     date: string;
     ready: boolean;
+    warning?: string;
   } | null;
   progress: {
     percent: number;
@@ -26,6 +27,7 @@ export type UpdateState = {
   } | null;
   error: string;
   checkedAt: string | null;
+  nextCheckAt?: number;
 };
 export type UpdateAPI = {
   updateStatus(): Promise<UpdateState>;

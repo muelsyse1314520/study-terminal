@@ -154,14 +154,18 @@ const { PDFDocument } = require("pdf-lib");
       pageErrors.push(e.message);
       console.error("PAGE ERROR", e.message);
     });
-    await viewport(1008, 689);
-    // Bring the test window to the foreground before pointer interactions.
+    // Align the native surface before emulating sizes. Keeping the default
+    // 1332x853 surface while emulating repeated small resizes can stall Chromium
+    // captureScreenshot in the packaged app, although DOM input still works.
     await app.evaluate(({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows()[0];
       if (win.isMinimized()) win.restore();
+      if (win.isMaximized()) win.unmaximize();
+      win.setContentSize(1008, 689);
       win.show();
       win.focus();
     });
+    await viewport(1008, 689);
     await w.bringToFront();
     await w.getByRole("button", { name: "全部资料", exact: true }).click();
     await w.getByRole("heading", { name: "全部资料" }).waitFor();

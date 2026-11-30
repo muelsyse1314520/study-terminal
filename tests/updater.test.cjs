@@ -5,6 +5,7 @@ const {
   UpdateService,
   readRelease,
   releaseURL,
+  readPublicRelease,
 } = require("../desktop/updater.cjs");
 const release = {
   version: "0.6.0",
@@ -49,6 +50,7 @@ function setup(options = {}) {
     loadRelease: async () => release,
     canInstall: () => true,
     confirmInstall: async () => true,
+    cooldown: 0,
     ...options,
   });
   return { service, updater, counts: () => ({ installs, downloads, checks }) };
@@ -174,8 +176,114 @@ test("GitHub 仅读取固定仓库公开稳定发布，限流/畸形版本有明
   );
   await assert.rejects(
     () => readRelease(async () => new Response("", { status: 403 })),
-    /限流/,
+    /拒绝/,
   );
+});
+
+test("403 不冒充限流，真正限流保留重试时间", async () => {
+  await assert.rejects(
+    () =>
+      readRelease(
+        async () =>
+          new Response("", {
+            status: 403,
+            headers: { "x-ratelimit-remaining": "58" },
+          }),
+      ),
+    (e) => !/限流/.test(e.message) && /拒绝/.test(e.message),
+  );
+  await assert.rejects(
+    () =>
+      readRelease(
+        async () =>
+          new Response("", {
+            status: 403,
+            headers: { "x-ratelimit-remaining": "0", "retry-after": "90" },
+          }),
+      ),
+    (e) => /限流/.test(e.message) && e.retryAfterMs === 90000,
+  );
+});
+
+test("公开更新清单有效时说明接口失败不阻止升级，缺失文件不可下载", async () => {
+  const updater = {
+    checkForUpdates: async () => ({
+      updateInfo: {
+        version: "0.6.0",
+        files: [
+          {
+            url: "Study-Terminal-0.6.0-Windows-x64.exe",
+            sha512: Buffer.alloc(64).toString("base64"),
+          },
+        ],
+      },
+    }),
+  };
+  const result = await readPublicRelease(
+    updater,
+    async () => new Response("", { status: 403 }),
+  );
+  assert.equal(result.version, "0.6.0");
+  assert.equal(result.ready, true);
+  assert.match(result.warning, /说明/);
+  updater.checkForUpdates = async () => ({
+    updateInfo: { version: "0.6.0", files: [] },
+  });
+  assert.equal(
+    (
+      await readPublicRelease(
+        updater,
+        async () => new Response("", { status: 404 }),
+      )
+    ).ready,
+    false,
+  );
+});
+
+test("检查缓存合并重复点击，冷却期后才重新联网", async () => {
+  let time = 1000,
+    calls = 0;
+  const { service } = setup({
+    cooldown: 30000,
+    clock: () => time,
+    loadRelease: async () => {
+      calls++;
+      return release;
+    },
+  });
+  await Promise.all([service.check(), service.check()]);
+  await service.check();
+  assert.equal(calls, 1);
+  assert.equal(service.status().nextCheckAt, 31000);
+  time = 31001;
+  await service.check();
+  assert.equal(calls, 2);
+});
+
+test("真实框架包装的 HTTP 错误保留限流证据，下载阶段也遵守冷却", async () => {
+  const { createHttpError } = require("builder-util-runtime");
+  const { updateError } = require("../desktop/update-errors.cjs");
+  const raw = createHttpError(
+    {
+      statusCode: 403,
+      statusMessage: "Forbidden",
+      headers: { "x-ratelimit-remaining": "0", "retry-after": "120" },
+    },
+    "rate limited",
+  );
+  const wrapped = new Error(
+    "Cannot parse release feed: " +
+      new Error("Latest version: " + raw.stack).stack,
+  );
+  assert.equal(updateError(wrapped).code, "rate_limit");
+  assert.equal(updateError(wrapped).retryAfterMs, 120000);
+  const { service, updater } = setup({ clock: () => 1000 });
+  await service.check();
+  updater.checkForUpdates = async () => {
+    throw raw;
+  };
+  await service.download();
+  assert.equal(service.status().nextCheckAt, 121000);
 });
 test("安装前缓存不可读允许重新检查下载，不调用安装器", async () => {
   const { service, counts } = setup({

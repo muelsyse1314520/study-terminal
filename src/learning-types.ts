@@ -41,10 +41,16 @@ export type LearningOptions = {
   count: number;
   types: string[];
   conceptIds: string[];
+  instructions?: string;
+  searchMode?: "off" | "optional" | "required";
+  dependencyJob?: string;
+  requestId?: string;
 };
 export type LearningJob = {
   id: string;
   kind: "summary" | "exercise";
+  doc?: string;
+  documentName?: string;
   status: string;
   error: string;
   created: string;
@@ -56,7 +62,16 @@ export type LearningJob = {
     missing: number[];
     batches: string[][];
   };
-  state: { step: string; batch: number; raw: string };
+  state: {
+    step: string;
+    batch: number;
+    raw: string;
+    queuedAt?: number;
+    searchReports?: Record<
+      string,
+      { status: string; message: string; attempts: number }
+    >;
+  };
 };
 export type Revision = {
   sources: Source[];
@@ -119,6 +134,10 @@ export type LearningAPI = {
     options: LearningOptions,
   ): Promise<LearningJob>;
   learningJobs(doc: string): Promise<LearningJob[]>;
+  learningQueue(): Promise<LearningJob[]>;
+  learningCancel(id: string): Promise<LearningJob>;
+  learningCourseOnly(id: string): Promise<LearningJob>;
+  learningReauthorize(id: string): Promise<LearningJob>;
   learningResume(id: string): Promise<LearningJob>;
   learningPause(id: string): Promise<void>;
   learningItems(

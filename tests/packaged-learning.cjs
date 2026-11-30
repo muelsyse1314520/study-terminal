@@ -46,6 +46,8 @@ const { spawn } = require("node:child_process");
       "learning-layout-desktop",
       "learning-desktop",
       "agent-desktop",
+      "updates-desktop",
+      "generation-control-desktop",
     ];
     for (const suite of suites) {
       console.log(`Running isolated ${suite}`);

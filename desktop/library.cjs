@@ -82,18 +82,19 @@ class Library {
             runSchema +
             reviewSchema +
             workspaceSchema +
+            "PRAGMA user_version=7;" +
             "COMMIT",
         );
       if (
         this.db.prepare("PRAGMA application_id").get().application_id !==
           1398035780 ||
-        ![1, 2, 3, 4, 5, 6].includes(
+        ![1, 2, 3, 4, 5, 6, 7].includes(
           this.db.prepare("PRAGMA user_version").get().user_version,
         )
       )
         throw Error("资料库格式不受支持");
       const version = this.db.prepare("PRAGMA user_version").get().user_version;
-      if (version < 6) {
+      if (version < 7) {
         this.db
           .prepare("VACUUM INTO ?")
           .run(
@@ -106,7 +107,8 @@ class Library {
               (version < 3 ? learningSchema : "") +
               (version < 4 ? runSchema : "") +
               (version < 5 ? reviewSchema : "") +
-              workspaceSchema,
+              (version < 6 ? workspaceSchema : "") +
+              "PRAGMA user_version=7;",
           );
           if (version < 5)
             require("./exercise-attempts.cjs").importHistory(this.db);
@@ -117,7 +119,7 @@ class Library {
         }
       }
       this.db.exec(
-        "UPDATE learning_jobs SET status='paused',error='上次生成中断，可以继续' WHERE status='running'",
+        "UPDATE learning_jobs SET status='paused',error='上次任务已暂停，手动继续后恢复队列' WHERE status IN ('running','queued','waiting')",
       );
       require("./assessment.cjs").recoverAssessments(this.db);
       require("./review-session.cjs").recoverReview(this.db);
@@ -525,7 +527,7 @@ async function restoreBackup(source, directory) {
         force: true,
       });
     for (const name of fs.readdirSync(directory))
-      if (/^library\.sqlite\.v[12345]-[\da-f-]+\.studybackup$/.test(name))
+      if (/^library\.sqlite\.v[123456]-[\da-f-]+\.studybackup$/.test(name))
         fs.rmSync(path.join(directory, name));
     fs.rmdirSync(directory);
     throw error;

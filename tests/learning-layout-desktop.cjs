@@ -137,7 +137,9 @@ const { LearningStore } = require("../desktop/learning-store.cjs");
     ]) {
       await w.setViewportSize(size);
       const cards = w.locator(".learning-task");
-      await expect(cards).toHaveCount(4);
+      // The unified task list now includes the saved summary and four exercises.
+      await expect(cards).toHaveCount(5);
+      await expect(cards.filter({ hasText: "Layout.pdf · 知识点" })).toHaveCount(1);
       for (const card of await cards.all()) {
         const info = await card.locator(":scope > div").first().boundingBox();
         assert.ok(

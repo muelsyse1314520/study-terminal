@@ -902,7 +902,7 @@ function App() {
             ))}
             <div className="archives">
               <small>属于你的本地学习空间</small>
-              <small>v0.5.5 · 阅读与积累</small>
+              <small>v0.6.0 · 阅读与积累</small>
             </div>
           </nav>
           <div className="library-section" hidden={section !== "library"}>

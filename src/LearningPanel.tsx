@@ -45,6 +45,7 @@ export function LearningPanel({
   const setTitleCollapsed =
     kind === "summary" ? setSummaryCollapsed : setExerciseCollapsed;
   const [jobs, setJobs] = useState<LearningJob[]>([]),
+    [queue, setQueue] = useState<LearningJob[]>([]),
     [knowledge, setKnowledge] = useState<LearningItem[]>([]),
     [questions, setQuestions] = useState<LearningItem[]>([]),
     [sessions, setSessions] = useState<PracticeSession[]>([]);
@@ -52,12 +53,55 @@ export function LearningPanel({
     [end, setEnd] = useState(page),
     [title, setTitle] = useState(""),
     [extrapolate, setExtrapolate] = useState(false),
-    [search, setSearch] = useState(false),
+    [searchFlags, setSearchFlags] = useState({
+      summary: false,
+      exercise: false,
+    }),
+    [requiredFlags, setRequiredFlags] = useState({
+      summary: false,
+      exercise: false,
+    }),
+    [dependencyJob, setDependencyJob] = useState(""),
     [includeNotes, setIncludeNotes] = useState(true),
     [count, setCount] = useState(6),
     [types, setTypes] = useState(["single", "boolean", "short"]),
     [concepts, setConcepts] = useState<string[]>([]),
     [chapters, setChapters] = useState<Chapter[]>([]);
+  const [instructionDrafts, setInstructionDrafts] = useState<
+    Record<string, string>
+  >(() => {
+    try {
+      const value = JSON.parse(
+        localStorage.getItem("study-generation-instructions-" + doc.id) || "{}",
+      );
+      return {
+        summary:
+          typeof value.summary === "string" ? value.summary.slice(0, 4000) : "",
+        exercise:
+          typeof value.exercise === "string"
+            ? value.exercise.slice(0, 4000)
+            : "",
+      };
+    } catch {
+      return { summary: "", exercise: "" };
+    }
+  });
+  const instructions = instructionDrafts[kind] || "",
+    search = searchFlags[kind],
+    requiredSearch = requiredFlags[kind];
+  const setSearch = (value: boolean) =>
+    setSearchFlags((s) => ({ ...s, [kind]: value }));
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        "study-generation-instructions-" + doc.id,
+        JSON.stringify(instructionDrafts),
+      );
+    } catch {
+      /* Local draft storage can be unavailable. */
+    }
+  }, [doc.id, instructionDrafts]);
+  const submitting = useRef(false);
   const [error, setError] = useState(""),
     [preparing, setPreparing] = useState(""),
     [working, setWorking] = useState(false),
@@ -91,14 +135,16 @@ export function LearningPanel({
   const refresh = useCallback(async () => {
     const n = ++refreshId.current;
     try {
-      const [j, k, q, p] = await Promise.all([
+      const [j, k, q, p, queued] = await Promise.all([
         api.learningJobs(doc.id),
         api.learningItems(doc.id, "summary"),
         api.learningItems(doc.id, "exercise"),
         api.practiceList(doc.id),
+        api.learningQueue(),
       ]);
       if (mounted.current && n === refreshId.current) {
         setJobs(j);
+        setQueue(queued);
         setKnowledge(k);
         setConcepts((ids) =>
           ids.filter((id) =>
@@ -138,8 +184,8 @@ export function LearningPanel({
     window.addEventListener("study-content-deleted", deleted);
     return () => window.removeEventListener("study-content-deleted", deleted);
   }, [practice, refresh]);
-  const pendingJobs = jobs.some(
-    (j) => j.status === "running" || j.status === "ready",
+  const pendingJobs = queue.some((j) =>
+    ["running", "ready", "queued", "waiting"].includes(j.status),
   );
   useEffect(() => {
     if (!active || !pendingJobs) return;
@@ -189,9 +235,10 @@ export function LearningPanel({
       closed = true;
     };
   }, [pdf, doc.pages]);
-  const running = jobs.some((j) => j.status === "running"),
-    busy = working || running;
+  const running = queue.some((j) => ["running", "queued"].includes(j.status)),
+    busy = working;
   async function generate() {
+    if (submitting.current) return;
     if (
       !Number.isInteger(start) ||
       !Number.isInteger(end) ||
@@ -203,6 +250,7 @@ export function LearningPanel({
       return;
     }
     setWorking(true);
+    submitting.current = true;
     setError("");
     cancel.current = false;
     try {
@@ -226,10 +274,14 @@ export function LearningPanel({
         title,
         extrapolate,
         search,
+        searchMode: search ? (requiredSearch ? "required" : "optional") : "off",
+        instructions,
+        requestId: crypto.randomUUID(),
+        dependencyJob: kind === "exercise" ? dependencyJob : "",
         includeNotes,
         count,
         types,
-        conceptIds: kind === "exercise" ? concepts : [],
+        conceptIds: kind === "exercise" && !dependencyJob ? concepts : [],
       });
       setFilter(created.id);
       setShowGenerate(false);
@@ -237,6 +289,7 @@ export function LearningPanel({
     } catch (e) {
       if (mounted.current) setError(String(e));
     } finally {
+      submitting.current = false;
       if (mounted.current) {
         setPreparing("");
         setWorking(false);
@@ -252,7 +305,9 @@ export function LearningPanel({
       setError(String(e));
     }
   }
-  const kindJobs = jobs.filter((j) => j.kind === kind);
+  const visibleTasks = queue.filter(
+    (j) => j.doc === doc.id || j.status !== "complete",
+  );
   const common = {
     locate,
     changed: () => void refresh(),
@@ -297,10 +352,10 @@ export function LearningPanel({
           <button onClick={() => setError("")}>关闭</button>
         </div>
       )}
-      {kindJobs.length > 0 && (
+      {visibleTasks.length > 0 && (
         <div className="task-strip">
           <GenerationTasks
-            jobs={kindJobs}
+            jobs={visibleTasks}
             busy={busy}
             action={(fn) => void action(fn)}
           />
@@ -466,6 +521,30 @@ export function LearningPanel({
               />
               参考该页段的个人笔记
             </label>
+            <label>
+              生成要求（可选）
+              <textarea
+                aria-label="生成要求"
+                rows={4}
+                maxLength={4000}
+                value={instructions}
+                placeholder={
+                  kind === "summary"
+                    ? "例如：重点讲公式推导和适用条件，比较易混概念，面向初学者。"
+                    : "例如：重点考查易错点与应用，难度中等，每题给出详细解析。"
+                }
+                onChange={(e) =>
+                  setInstructionDrafts((d) => ({
+                    ...d,
+                    [kind]: e.target.value,
+                  }))
+                }
+              />
+              <small>
+                {instructions.length}/4000 ·
+                要求会用于检索和生成；题量、题型与页段以此表单为准。
+              </small>
+            </label>
             <label className="check-row">
               <input
                 type="checkbox"
@@ -489,12 +568,28 @@ export function LearningPanel({
                   if (e.target.checked) setExtrapolate(true);
                 }}
               />
-              联网补充（生成内容标注为网络延伸）
+              联网补充（实际引用网页的内容单独标注）
             </label>
             {search && (
-              <p className="muted">
-                先检索再生成，保留网页来源。需要当前模型支持联网，可能增加用量。
-              </p>
+              <div>
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    aria-label="必须取得网络来源"
+                    checked={requiredSearch}
+                    onChange={(e) =>
+                      setRequiredFlags((s) => ({
+                        ...s,
+                        [kind]: e.target.checked,
+                      }))
+                    }
+                  />
+                  必须取得网络来源，否则暂停
+                </label>
+                <p className="muted">
+                  默认优先完成课件内容；网络补充失败时标明未完成。搜索最多补试一次，可能增加用量。
+                </p>
+              </div>
             )}
             {kind === "exercise" && (
               <>
@@ -535,6 +630,7 @@ export function LearningPanel({
                       <label className="check-row" key={k.id}>
                         <input
                           type="checkbox"
+                          disabled={!!dependencyJob}
                           checked={concepts.includes(k.id)}
                           onChange={(e) =>
                             setConcepts((c) =>
@@ -551,6 +647,35 @@ export function LearningPanel({
                     <p>可以直接从课件出题，也可以先生成知识点。</p>
                   )}
                 </details>
+                <label>
+                  等待总结任务后出题
+                  <select
+                    aria-label="依赖总结任务"
+                    value={dependencyJob}
+                    onChange={(e) => {
+                      setDependencyJob(e.target.value);
+                      if (e.target.value) setConcepts([]);
+                    }}
+                  >
+                    <option value="">不等待，直接使用课件或已选知识点</option>
+                    {jobs
+                      .filter(
+                        (j) => j.kind === "summary" && j.status !== "cancelled",
+                      )
+                      .map((j) => (
+                        <option key={j.id} value={j.id}>
+                          {j.input.options.title || "知识点总结"} ·{" "}
+                          {new Date(j.created).toLocaleString("zh-CN")}
+                        </option>
+                      ))}
+                  </select>
+                  {dependencyJob && (
+                    <small>
+                      总结完成后选取本页段内的知识点，最多参考 {count}{" "}
+                      项；失败时可先重试总结。网络延伸需勾选允许外推。
+                    </small>
+                  )}
+                </label>
               </>
             )}
           </fieldset>
@@ -578,7 +703,11 @@ export function LearningPanel({
             }
             onClick={() => void generate()}
           >
-            {kind === "summary" ? "生成知识点" : "生成练习题"}
+            {running
+              ? "加入队列"
+              : kind === "summary"
+                ? "生成知识点"
+                : "生成练习题"}
           </button>
           {preparing && (
             <p role="status">

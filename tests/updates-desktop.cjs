@@ -9,6 +9,9 @@ const fs = require("node:fs/promises"),
   try {
     app = await electron.launch({
       executablePath: process.env.STUDY_TEST_EXE || require("electron"),
+      cwd: process.env.STUDY_TEST_EXE
+        ? path.dirname(process.env.STUDY_TEST_EXE)
+        : undefined,
       args: [
         ...(process.env.STUDY_TEST_EXE ? [] : ["."]),
         "--user-data-dir=" + root,
@@ -52,7 +55,16 @@ const fs = require("node:fs/promises"),
       };
       updater.checkForUpdates = async () => ({
         isUpdateAvailable: true,
-        updateInfo: { version: "99.0.0" },
+        updateInfo: {
+          version: "99.0.0",
+          files: [
+            {
+              url: "Study-Terminal-99.0.0-Windows-x64.exe",
+              sha512:
+                "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+            },
+          ],
+        },
         cancellationToken: {
           cancel() {
             this.cancelled = true;
@@ -81,7 +93,9 @@ const fs = require("node:fs/promises"),
       () => page.evaluate(() => window.study.updateInstall(false)),
       /确认/,
     );
-    await expect(page.getByText("当前版本 · v" + require("../package.json").version)).toBeVisible();
+    await expect(
+      page.getByText("当前版本 · v" + require("../package.json").version),
+    ).toBeVisible();
     assert.equal(await app.evaluate(() => globalThis.updateCalls.checks), 0);
     await page.getByRole("button", { name: "检查更新", exact: true }).click();
     await expect(page.locator(".update-notes strong")).toHaveText("知识点");
@@ -132,9 +146,19 @@ const fs = require("node:fs/promises"),
     console.log(
       "Update desktop passed (mock GitHub and download; no installer executed)",
     );
+  } catch (error) {
+    // Preserve the original failure if Windows subsequently holds a profile file.
+    console.error("Update scenario failed:", error);
+    throw error;
   } finally {
     await app?.close();
-    await fs.rm(root, { recursive: true, force: true });
+    assert.equal(path.dirname(root), os.tmpdir());
+    await fs.rm(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 300,
+    });
   }
 })().catch((e) => {
   console.error(e);

@@ -29,7 +29,8 @@ jobs:
       - run: node tests/reader-stability-desktop.cjs
       - run: node tests/cover-desktop.cjs
       - run: node tests/learning-layout-desktop.cjs
+      - run: node tests/generation-control-desktop.cjs
       - run: npm exec -- electron-builder --win nsis --x64 --publish never
       - name: Test packaged learning outside the checkout
         run: npm run test:packaged -- release/win-unpacked
-        timeout-minutes: 15
+        timeout-minutes: 20

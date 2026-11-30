@@ -13,7 +13,9 @@ function validateLearningBackup(library) {
       o = j.input.options;
     if (
       !["summary", "exercise"].includes(j.kind) ||
-      !["ready", "paused", "failed", "complete"].includes(j.status) ||
+      !["ready", "paused", "failed", "complete", "cancelled"].includes(
+        j.status,
+      ) ||
       !["generate", "validate", "merge", "persist", "done"].includes(
         j.state.step,
       )
@@ -30,7 +32,15 @@ function validateLearningBackup(library) {
       fail();
     if (
       !Object.keys(j.config).every((k) =>
-        ["endpoint", "model", "reasoning", "adapter", "controls"].includes(k),
+        [
+          "endpoint",
+          "model",
+          "reasoning",
+          "adapter",
+          "controls",
+          "modelInfo",
+          "credentialId",
+        ].includes(k),
       ) ||
       Object.values(j.config).some((v) => typeof v !== "string")
     )
@@ -51,6 +61,47 @@ function validateLearningBackup(library) {
       )
         fail();
     if (o.search !== undefined && typeof o.search !== "boolean") fail();
+    const total = j.kind === "summary" ? j.input.batches.length : Math.ceil(o.count / 3);
+    if (j.state.searchReports !== undefined) {
+      if (!j.state.searchReports || typeof j.state.searchReports !== "object" || Array.isArray(j.state.searchReports)) fail();
+      for (const [key, report] of Object.entries(j.state.searchReports)) {
+        if (!/^(0|[1-9]\d*)$/.test(key) || Number(key) >= total || !report || typeof report !== "object" || Array.isArray(report) ||
+          !["searching", "complete", "unavailable"].includes(report.status) ||
+          typeof report.message !== "string" || report.message.length > 500 ||
+          !Number.isInteger(report.attempts) || report.attempts < 1 || report.attempts > 2 ||
+          (report.code !== undefined && !["configuration", "rate_limit", "no_sources", "not_reported", "search_failed", "request_failed"].includes(report.code))) fail();
+      }
+    }
+    if (j.state.dependencyResolved !== undefined && typeof j.state.dependencyResolved !== "boolean") fail();
+    if (j.state.dependencyConcepts !== undefined && (!Array.isArray(j.state.dependencyConcepts) || j.state.dependencyConcepts.length > 40 ||
+      j.state.dependencyConcepts.some(id => typeof id !== "string" || !id || id.length > 200) || new Set(j.state.dependencyConcepts).size !== j.state.dependencyConcepts.length)) fail();
+    if (j.state.skippedBatches !== undefined && (!Array.isArray(j.state.skippedBatches) || j.state.skippedBatches.some(n => !Number.isInteger(n) || n < 0 || n >= total) || new Set(j.state.skippedBatches).size !== j.state.skippedBatches.length)) fail();
+    if (o.dependencyJob !== undefined && (typeof o.dependencyJob !== "string" || o.dependencyJob.length > 100)) fail();
+    if (o.requestId !== undefined && (typeof o.requestId !== "string" || !/^[a-zA-Z0-9-]{8,100}$/.test(o.requestId))) fail();
+    if (
+      o.instructions !== undefined &&
+      (typeof o.instructions !== "string" || o.instructions.length > 4000)
+    )
+      fail();
+    if (
+      o.searchMode !== undefined &&
+      (!["off", "optional", "required"].includes(o.searchMode) ||
+        (o.searchMode === "off") !== !o.search)
+    )
+      fail();
+    if (
+      j.state.queuedAt !== undefined &&
+      (!Number.isSafeInteger(j.state.queuedAt) || j.state.queuedAt < 0)
+    )
+      fail();
+    if (j.config.modelInfo) {
+      try {
+        const info = JSON.parse(j.config.modelInfo);
+        if (info.id !== j.config.model || !Array.isArray(info.levels)) fail();
+      } catch {
+        fail();
+      }
+    }
     if (
       !require("./agent-record.cjs").validWebSources(
         j.input.webSources || [],

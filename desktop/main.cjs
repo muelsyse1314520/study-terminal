@@ -62,13 +62,20 @@ if (!app.requestSingleInstanceLock()) {
         () => win,
         entry,
       );
-      const { UpdateService, readRelease } = require("./updater.cjs");
+      const { UpdateService, readPublicRelease } = require("./updater.cjs");
       const updater = require("electron-updater").autoUpdater;
+      updater.setFeedURL({
+        provider: "github",
+        owner: "muelsyse1314520",
+        repo: "study-terminal",
+      });
+      updater.forceDevUpdateConfig = !app.isPackaged;
       const updates = new UpdateService({
         updater,
         currentVersion: app.getVersion(),
         supported: app.isPackaged && process.platform === "win32",
-        loadRelease: () => readRelease(require("electron").net.fetch),
+        loadRelease: () =>
+          readPublicRelease(updater, require("electron").net.fetch),
         verifyInstaller: async () => {
           if (!updater.installerPath)
             throw Error("更新文件已丢失，请重新打开软件后检查版本");
@@ -243,6 +250,7 @@ if (!app.requestSingleInstanceLock()) {
             candidate.close();
             throw error;
           }
+          learning.queue.stop();
           library.close();
           library = candidate;
           return true;

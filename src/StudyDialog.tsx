@@ -22,6 +22,7 @@ export function StudyDialog({
     <dialog
       ref={ref}
       className="study-dialog"
+      aria-label={title}
       onCancel={(e) => {
         e.preventDefault();
         if (!busy) close();

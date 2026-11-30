@@ -23,6 +23,23 @@ class LearningStore {
   }
   create(doc, kind, options, config) {
     const record = this.getLibrary().document(doc);
+    if (options?.requestId !== undefined) {
+      if (
+        typeof options.requestId !== "string" ||
+        !/^[a-zA-Z0-9-]{8,100}$/.test(options.requestId)
+      )
+        throw Error("提交标识无效");
+      const prior = this.db
+        .prepare(
+          "SELECT id,doc,kind FROM learning_jobs WHERE json_extract(input,'$.options.requestId')=?",
+        )
+        .get(options.requestId);
+      if (prior) {
+        if (prior.doc !== doc || prior.kind !== kind)
+          throw Error("提交标识重复");
+        return this.job(prior.id);
+      }
+    }
     if (
       !["summary", "exercise"].includes(kind) ||
       !options ||
@@ -54,6 +71,30 @@ class LearningStore {
       throw Error("联网设置无效");
     if (options.search && !options.extrapolate)
       throw Error("联网生成需要允许延伸理解");
+    if (
+      options.instructions !== undefined &&
+      (typeof options.instructions !== "string" ||
+        options.instructions.length > 4000)
+    )
+      throw Error("生成要求应为不超过 4000 字符的文字");
+    if (
+      options.searchMode !== undefined &&
+      !["off", "optional", "required"].includes(options.searchMode)
+    )
+      throw Error("联网方式无效");
+    if (options.searchMode === "off" && options.search)
+      throw Error("联网方式与开关不一致");
+    if (options.dependencyJob !== undefined && (typeof options.dependencyJob !== "string" || options.dependencyJob.length > 100)) throw Error("依赖任务无效");
+    if (options.dependencyJob) {
+      const parent = this.job(options.dependencyJob);
+      if (
+        kind !== "exercise" ||
+        parent.kind !== "summary" ||
+        parent.doc !== doc ||
+        options.conceptIds?.length
+      )
+        throw Error("依赖总结必须属于同一课件，且不能同时勾选已有知识点");
+    }
     const sources = this.db
       .prepare(
         "SELECT text,anchor FROM page_index WHERE doc=? AND page BETWEEN ? AND ? ORDER BY CAST(page AS INTEGER),rowid",
@@ -143,6 +184,12 @@ class LearningStore {
         title: options.title || "",
         extrapolate: options.extrapolate,
         search: !!options.search,
+        searchMode: options.search ? options.searchMode || "required" : "off",
+        instructions: (options.instructions || "").trim(),
+        ...(options.requestId ? { requestId: options.requestId } : {}),
+        ...(options.dependencyJob
+          ? { dependencyJob: options.dependencyJob }
+          : {}),
         types: options.types || [],
         count: options.count || 0,
         includeNotes: !!options.includeNotes,
@@ -163,6 +210,8 @@ class LearningStore {
       controls: json(
         require("./model-catalog.cjs").reasoningParameters(config),
       ),
+      ...(config.credentialId ? { credentialId: config.credentialId } : {}),
+      ...(config.modelInfo ? { modelInfo: json(config.modelInfo) } : {}),
     };
     const id = randomUUID(),
       time = now(),
@@ -196,11 +245,13 @@ class LearningStore {
   jobViews(doc) {
     return this.db
       .prepare(
-        "SELECT id,kind,config,status,error,created,json_extract(input,'$.options') AS options,json_extract(input,'$.missing') AS missing,json_array_length(input,'$.batches') AS batches,json_extract(state,'$.step') AS step,json_extract(state,'$.batch') AS batch,CASE WHEN status='failed' THEN json_extract(state,'$.raw') ELSE '' END AS raw FROM learning_jobs WHERE doc=? ORDER BY created DESC,rowid DESC",
+        "SELECT id,doc,(SELECT name FROM documents WHERE id=doc) AS documentName,kind,config,status,error,created,json_extract(input,'$.options') AS options,json_extract(input,'$.missing') AS missing,json_array_length(input,'$.batches') AS batches,json_extract(state,'$.step') AS step,json_extract(state,'$.batch') AS batch,json_extract(state,'$.searchReports') AS searchReports,json_extract(state,'$.queuedAt') AS queuedAt,CASE WHEN status='failed' THEN json_extract(state,'$.raw') ELSE '' END AS raw FROM learning_jobs WHERE (? IS NULL OR doc=?) ORDER BY created DESC,rowid DESC",
       )
-      .all(doc)
+      .all(doc || null, doc || null)
       .map((r) => ({
         id: r.id,
+        doc: r.doc,
+        documentName: r.documentName,
         kind: r.kind,
         config: JSON.parse(r.config),
         status: r.status,
@@ -211,8 +262,113 @@ class LearningStore {
           missing: JSON.parse(r.missing),
           batches: Array.from({ length: r.batches }, () => []),
         },
-        state: { step: r.step, batch: r.batch, raw: r.raw },
+        state: {
+          step: r.step,
+          batch: r.batch,
+          raw: r.raw,
+          queuedAt: r.queuedAt,
+          searchReports: JSON.parse(r.searchReports || "{}"),
+        },
       }));
+  }
+  courseOnly(id) {
+    const j = this.job(id);
+    if (["complete", "running"].includes(j.status))
+      throw Error("此任务不能更改联网方式");
+    j.input.options.search = false;
+    j.input.options.searchMode = "off";
+    this.db
+      .prepare("UPDATE learning_jobs SET input=? WHERE id=?")
+      .run(json(j.input), id);
+    return this.checkpoint(
+      id,
+      j.state,
+      "paused",
+      "已改为课件优先，已有结果和来源保留",
+    );
+  }
+  resolveDependency(id) {
+    const job = this.job(id),
+      parentId = job.input.options.dependencyJob;
+    if (!parentId) return job;
+    let parent;
+    try {
+      parent = this.job(parentId);
+    } catch {
+      throw Error("所依赖的总结已删除，请重新创建练习任务");
+    }
+    if (job.state.dependencyResolved) {
+      const expected =
+        job.state.dependencyConcepts || job.input.concepts.map((c) => c.id);
+      if (
+        !expected.length ||
+        expected.some(
+          (id) =>
+            !job.input.concepts.some((c) => c.id === id) ||
+            !this.db
+              .prepare("SELECT id FROM learning_items WHERE id=?")
+              .get(id),
+        )
+      )
+        throw Error("依赖的知识点已删除，请重新选择总结后创建练习任务");
+      return job;
+    }
+    if (parent.status !== "complete")
+      return this.checkpoint(
+        id,
+        job.state,
+        "waiting",
+        "等待所依赖的总结完成；可先继续或重试总结任务",
+      );
+    const o = job.input.options;
+    const concepts = this.items(job.doc, "summary")
+      .filter(
+        (c) =>
+          c.job === parentId &&
+          !c.disabled &&
+          c.sources.every(
+            (s) => s.anchor.page >= o.start && s.anchor.page <= o.end,
+          ),
+      )
+      .slice(0, Math.min(40, o.count));
+    if (!concepts.length)
+      throw Error("依赖总结在所选页段没有可用知识点，请调整页段后新建任务");
+    const webSources = [...(job.input.webSources || [])];
+    for (const c of concepts)
+      for (const source of c.webSources || [])
+        if (!webSources.some((s) => s.url === source.url))
+          webSources.push({ ...source, id: "W" + (webSources.length + 1) });
+    if (webSources.length && !o.extrapolate)
+      throw Error("依赖总结包含网络延伸，请允许外推后重新创建练习任务");
+    this.db
+      .prepare("UPDATE learning_jobs SET input=? WHERE id=?")
+      .run(json({ ...job.input, concepts, webSources }), id);
+    return this.checkpoint(
+      id,
+      {
+        ...job.state,
+        dependencyResolved: true,
+        dependencyConcepts: concepts.map((c) => c.id),
+      },
+      "queued",
+    );
+  }
+  reauthorize(id, config) {
+    const j = this.job(id);
+    if (["complete", "running"].includes(j.status))
+      throw Error("请先暂停此任务");
+    if (j.config.endpoint !== config.endpoint)
+      throw Error("请先在设置中切回此任务原来的服务地址");
+    j.config.credentialId = config.credentialId || "";
+    this.db
+      .prepare("UPDATE learning_jobs SET config=? WHERE id=?")
+      .run(json(j.config), id);
+    return this.checkpoint(
+      id,
+      j.state,
+      "paused",
+      "已允许使用当前服务凭据，保留原模型与生成要求",
+    );
   }
   jobs(doc) {
     return this.db

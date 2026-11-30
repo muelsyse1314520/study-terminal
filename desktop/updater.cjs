@@ -1,19 +1,24 @@
 const semver = require("semver");
+const { updateError } = require("./update-errors.cjs");
 const releaseURL =
   "https://api.github.com/repos/muelsyse1314520/study-terminal/releases/latest";
-async function readRelease(fetcher) {
-  const response = await fetcher(releaseURL, {
-    headers: {
-      Accept: "application/vnd.github+json",
-      "User-Agent": "Study-Terminal",
+async function readRelease(fetcher, tag) {
+  const response = await fetcher(
+    tag
+      ? releaseURL.replace(/latest$/, "tags/" + encodeURIComponent(tag))
+      : releaseURL,
+    {
+      headers: {
+        Accept: "application/vnd.github+json",
+        "User-Agent": "Study-Terminal",
+      },
+      signal: AbortSignal.timeout(5000),
     },
-    signal: AbortSignal.timeout(20000),
-  });
-  if (response.status === 404) throw Error("仓库尚无可访问的公开正式版本");
-  if ([403, 429].includes(response.status))
-    throw Error("GitHub 暂时限流，请稍后再检查");
-  if (!response.ok)
-    throw Error("无法读取发布信息（HTTP " + response.status + "）");
+  );
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    throw updateError(response);
+  }
   const reader = response.body.getReader();
   let size = 0;
   const parts = [];
@@ -45,15 +50,45 @@ async function readRelease(fetcher) {
       ),
   };
 }
+async function readPublicRelease(updater, fetcher) {
+  const result = await updater.checkForUpdates();
+  const info = result?.updateInfo;
+  const version = semver.valid(info?.version);
+  if (!version || semver.prerelease(version))
+    throw Error("当前发布不是有效稳定版本");
+  const ready = (info.files || []).some((f) => {
+    try {
+      const url = new URL(f.url, "https://github.com/");
+      return (
+        url.pathname.split("/").pop() ===
+          `Study-Terminal-${version}-Windows-x64.exe` &&
+        typeof f.sha512 === "string" &&
+        /^[A-Za-z0-9+/]{86}==$/.test(f.sha512)
+      );
+    } catch {
+      return false;
+    }
+  });
+  let notes = "此版本的更新说明暂时无法获取，可以稍后查看。",
+    warning = "";
+  try {
+    const release = await readRelease(fetcher, "v" + version);
+    if (release.version !== version) throw Error("发布版本已变化");
+    notes = release.notes;
+  } catch {
+    // Release notes are optional; the updater's validated manifest is authoritative.
+    warning = "更新说明暂时无法读取，版本检查和有效更新的下载不受影响。";
+  }
+  return {
+    version,
+    notes,
+    date: String(info.releaseDate || ""),
+    ready,
+    warning,
+  };
+}
 function message(error) {
-  const text = String(error?.message || error);
-  if (/checksum|sha512|signature/i.test(text))
-    return "更新文件校验失败，请重新检查并下载；当前版本未改变。";
-  if (/latest.yml|ERR_UPDATER_CHANNEL_FILE_NOT_FOUND/.test(text))
-    return "该发布缺少更新描述文件，请等待维护者补齐后重试。";
-  if (/网络|发布|版本|限流|稳定|HTTP|大小限制/.test(text))
-    return text.slice(0, 300);
-  return "更新操作未完成，请检查网络后重试。当前版本和学习资料未改变。";
+  return updateError(error).message;
 }
 class UpdateService {
   constructor({
@@ -64,6 +99,8 @@ class UpdateService {
     canInstall,
     confirmInstall,
     verifyInstaller = async () => {},
+    cooldown = 30000,
+    clock = Date.now,
   }) {
     Object.assign(this, {
       updater,
@@ -71,6 +108,8 @@ class UpdateService {
       canInstall,
       confirmInstall,
       verifyInstaller,
+      cooldown,
+      clock,
     });
     this.value = {
       currentVersion,
@@ -80,6 +119,7 @@ class UpdateService {
       progress: null,
       error: "",
       checkedAt: null,
+      nextCheckAt: 0,
     };
     updater.autoDownload = false;
     updater.autoInstallOnAppQuit = false;
@@ -112,6 +152,7 @@ class UpdateService {
   async check() {
     if (
       this.lock ||
+      this.clock() < this.value.nextCheckAt ||
       ["downloaded", "installing", "installFailed"].includes(this.value.phase)
     )
       return this.status();
@@ -130,9 +171,16 @@ class UpdateService {
           ? "available"
           : "current",
         checkedAt: new Date().toISOString(),
+        nextCheckAt: this.clock() + this.cooldown,
       });
     } catch (e) {
-      Object.assign(this.value, { phase: "error", error: message(e) });
+      const failure = updateError(e, this.clock());
+      Object.assign(this.value, {
+        phase: "error",
+        error: failure.message,
+        nextCheckAt:
+          this.clock() + Math.max(this.cooldown, failure.retryAfterMs),
+      });
     } finally {
       this.lock = false;
     }
@@ -175,7 +223,11 @@ class UpdateService {
     } catch (e) {
       if (!this.cancelled) {
         this.value.phase = "error";
-        this.value.error = message(e);
+        const failure = updateError(e, this.clock());
+        this.value.error = failure.message;
+        this.value.nextCheckAt = failure.retryAfterMs
+          ? this.clock() + failure.retryAfterMs
+          : 0;
       }
     } finally {
       if (this.cancelled) {
@@ -208,6 +260,7 @@ class UpdateService {
       } catch {
         this.value.phase = "error";
         this.value.error = "安装文件已丢失或不可读，请重新检查并下载更新。";
+        this.value.nextCheckAt = 0;
         return this.status();
       }
       if (!this.canInstall()) throw Error("仍有学习任务进行中，请完成后重试");
@@ -228,4 +281,4 @@ class UpdateService {
     return this.status();
   }
 }
-module.exports = { UpdateService, readRelease, releaseURL };
+module.exports = { UpdateService, readRelease, readPublicRelease, releaseURL };

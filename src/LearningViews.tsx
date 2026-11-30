@@ -438,6 +438,22 @@ export function GenerationTasks({
   const pending = jobs.filter(
     (j) => j.status === "failed" || j.status === "paused",
   ).length;
+  const queueIds = jobs
+    .filter((j) => ["queued", "waiting"].includes(j.status))
+    .sort((a, b) => (a.state.queuedAt || 0) - (b.state.queuedAt || 0))
+    .map((j) => j.id);
+  const ordered = [...jobs].sort((a, b) => {
+    const rank = (j: LearningJob) =>
+      j.status === "running"
+        ? 0
+        : ["queued", "waiting"].includes(j.status)
+          ? 1
+          : 2;
+    return (
+      rank(a) - rank(b) ||
+      (rank(a) === 1 ? (a.state.queuedAt || 0) - (b.state.queuedAt || 0) : 0)
+    );
+  });
   return (
     <details
       className="learning-tasks"
@@ -448,13 +464,19 @@ export function GenerationTasks({
         生成任务 {jobs.length}
         {jobs.some((j) => j.status === "running") ? " · 正在生成" : ""}
         {pending > 0 ? ` · ${pending} 项待处理` : ""}
+        {queueIds.length > 0 ? ` · ${queueIds.length} 项排队` : ""}
       </summary>
       <div>
-        {jobs.map((j) => (
+        {ordered.map((j) => (
           <article className="learning-task" key={j.id}>
             <div className="learning-task-info">
               <strong>{title(j)}</strong>
               <small>{j.config.model}</small>
+              {j.documentName && (
+                <small>
+                  {j.documentName} · {j.kind === "summary" ? "知识点" : "练习"}
+                </small>
+              )}
               <p role="status">
                 {
                   {
@@ -463,6 +485,9 @@ export function GenerationTasks({
                     paused: "已暂停",
                     failed: "需要重试",
                     complete: "已保存",
+                    queued: "排队中",
+                    waiting: "等待总结",
+                    cancelled: "已取消",
                   }[j.status]
                 }{" "}
                 · {j.state.batch}/
@@ -472,12 +497,42 @@ export function GenerationTasks({
                 批
               </p>
               {j.error && <p>{j.error}</p>}
+              {queueIds.includes(j.id) && (
+                <small>队列第 {queueIds.indexOf(j.id) + 1} 项</small>
+              )}
+              {j.input.options.instructions && (
+                <details className="task-instructions">
+                  <summary>生成要求</summary>
+                  <p>{j.input.options.instructions}</p>
+                </details>
+              )}
+              {Object.values(j.state.searchReports || {}).some(
+                (r) => r.status === "unavailable",
+              ) && (
+                <p className="task-warning">
+                  {j.status === "complete"
+                    ? "课件内容已完成，网络补充未完成"
+                    : "网络补充暂不可用"}
+                </p>
+              )}
+              {j.status === "running" &&
+                j.state.searchReports?.[String(j.state.batch)] && (
+                  <small>
+                    {j.state.searchReports[String(j.state.batch)].message}
+                  </small>
+                )}
             </div>
             {j.status === "running" ? (
               <button
                 onClick={() => action(() => window.study.learningPause(j.id))}
               >
                 暂停生成
+              </button>
+            ) : ["queued", "waiting"].includes(j.status) ? (
+              <button
+                onClick={() => action(() => window.study.learningCancel(j.id))}
+              >
+                取消排队
               </button>
             ) : (
               j.status !== "complete" && (
@@ -493,6 +548,26 @@ export function GenerationTasks({
                   >
                     继续 / 重试
                   </button>
+                  {j.input.options.search && (
+                    <button
+                      disabled={busy}
+                      onClick={() =>
+                        action(() => window.study.learningCourseOnly(j.id))
+                      }
+                    >
+                      仅按课件继续
+                    </button>
+                  )}
+                  {j.error.includes("当前凭据") && (
+                    <button
+                      disabled={busy}
+                      onClick={() =>
+                        action(() => window.study.learningReauthorize(j.id))
+                      }
+                    >
+                      使用当前凭据继续
+                    </button>
+                  )}
                 </div>
               )
             )}

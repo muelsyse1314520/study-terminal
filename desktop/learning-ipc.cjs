@@ -6,21 +6,34 @@ function attachLearning(handle, getLibrary, settings, canStart) {
   );
   const runner = new LearningJobs(getLibrary, settings),
     s = runner.store;
+  const queue = new (require("./learning-queue.cjs").LearningQueue)(
+    runner,
+    canStart,
+  );
+  runner.queue = queue;
   handle("learningCreate", (doc, kind, options) => {
-    if (!canStart() || runner.running.size)
-      throw Error("请等待当前任务完成或暂停后再生成");
+    if (!canStart()) throw Error("请等待导入或资料库维护完成后再提交");
     const job = s.create(doc, kind, options, settings.load());
-    void runner.run(job.id);
-    return job;
+    return queue.enqueue(job.id);
   });
   handle("learningJobs", (doc) => s.jobViews(doc));
+  handle("learningQueue", () => s.jobViews());
   handle("learningResume", (id) => {
-    if (!canStart() || runner.running.size)
-      throw Error("请等待当前任务完成或暂停");
-    void runner.run(id);
-    return s.job(id);
+    if (!canStart()) throw Error("请等待资料库维护完成");
+    return queue.enqueue(id);
   });
-  handle("learningPause", (id) => runner.cancel(id));
+  handle("learningPause", (id) => queue.pause(id));
+  handle("learningCancel", (id) => queue.pause(id, true));
+  handle("learningCourseOnly", (id) => {
+    if (!canStart() || runner.running.has(id)) throw Error("请先暂停此任务");
+    s.courseOnly(id);
+    return queue.enqueue(id);
+  });
+  handle("learningReauthorize", (id) => {
+    if (!canStart() || runner.running.has(id)) throw Error("请先暂停此任务");
+    s.reauthorize(id, settings.load());
+    return queue.enqueue(id);
+  });
   handle("learningItems", (doc, kind) => s.items(doc, kind));
   handle("learningEdit", (id, revision, payload, disabled) =>
     s.edit(id, revision, payload, disabled),
@@ -41,6 +54,7 @@ function attachLearning(handle, getLibrary, settings, canStart) {
   runner.assessments = assessments;
   const cancel = runner.cancelAll.bind(runner);
   runner.cancelAll = () => {
+    queue.stop();
     cancel();
     assessments.cancelAll();
   };
