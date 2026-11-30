@@ -100,10 +100,47 @@ const { PDFDocument } = require("pdf-lib");
     );
     return input;
   }
+  async function viewport(width, height) {
+    await w.setViewportSize({ width, height });
+    await expect
+      .poll(() => w.evaluate(() => [innerWidth, innerHeight]))
+      .toEqual([width, height]);
+  }
+  async function inputSizing() {
+    const handle = w.getByRole("separator", { name: "调整输入框高度" });
+    // CI has a 1008x689 content area; cover both sides of the 720px rule.
+    for (const height of [689, 720, 721, 779]) {
+      await viewport(1008, height);
+      await handle.press("Home");
+      await expect(handle).toHaveAttribute("aria-valuenow", "64");
+      await expect
+        .poll(async () => (await w.getByLabel("你的问题").boundingBox()).height)
+        .toBeCloseTo(64, 0);
+      await handle.press("ArrowUp");
+      await expect(handle).toHaveAttribute("aria-valuenow", "84");
+      const expectedHeight = height <= 720 ? 64 : 84;
+      await expect
+        .poll(
+          async () => (await w.getByLabel("你的问题").boundingBox()).height,
+          { message: `${height}px 视口：输入高度应为 ${expectedHeight}px` },
+        )
+        .toBeCloseTo(expectedHeight, 0);
+      await handle.press("ArrowDown");
+      await expect(handle).toHaveAttribute("aria-valuenow", "64");
+      await expect
+        .poll(async () => (await w.getByLabel("你的问题").boundingBox()).height)
+        .toBeCloseTo(64, 0);
+      console.log(
+        `Input resize passed: viewport 1008x${height}, rendered ${expectedHeight}px`,
+      );
+    }
+    await viewport(1008, 689);
+  }
   try {
     app = await electron.launch({
       args: [
         ...(process.env.STUDY_TEST_EXE ? [] : ["."]),
+        "--force-device-scale-factor=1",
         "--user-data-dir=" + profile,
       ],
       executablePath: process.env.STUDY_TEST_EXE || require("electron"),
@@ -114,6 +151,7 @@ const { PDFDocument } = require("pdf-lib");
       pageErrors.push(e.message);
       console.error("PAGE ERROR", e.message);
     });
+    await viewport(1008, 689);
     // Bring the test window to the foreground before pointer interactions.
     await app.evaluate(({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows()[0];
@@ -226,15 +264,9 @@ const { PDFDocument } = require("pdf-lib");
         { message: "松开鼠标后应保留拖动所得宽度" },
       )
       .toBeGreaterThan(before.width + 60);
-    const input = await w.getByLabel("你的问题").boundingBox();
-    await w.getByRole("separator", { name: "调整输入框高度" }).focus();
-    await w.getByRole("separator", { name: "调整输入框高度" }).press("ArrowUp");
-    await expect
-      .poll(async () => (await w.getByLabel("你的问题").boundingBox()).height, {
-        message: "按向上键后输入框高度应增加",
-      })
-      .toBeGreaterThan(input.height);
+    await inputSizing();
     await w.getByRole("button", { name: "框图提问", exact: true }).click();
+    await expect(w.locator(".paper")).toHaveAttribute("data-ready", "true");
     const overlay = await w.locator(".overlay").boundingBox();
     await w.mouse.move(overlay.x + 20, overlay.y + 30);
     await w.mouse.down();
@@ -248,9 +280,8 @@ const { PDFDocument } = require("pdf-lib");
     await fs.mkdir("test-results", { recursive: true });
     await w.locator(".chat-messages").evaluate((el) => (el.scrollTop = 0));
     await w.screenshot({ path: "test-results/v0.2.3-formulas.png" });
-    await app.evaluate(({ BrowserWindow }) =>
-      BrowserWindow.getAllWindows()[0].setBounds({ width: 880, height: 620 }),
-    );
+    // Keep viewport control consistent; native bounds cannot override emulation.
+    await viewport(864, 541);
     await w.getByRole("separator", { name: "调整输入框高度" }).focus();
     await w.getByRole("separator", { name: "调整输入框高度" }).press("End");
     await w.locator(".source-card summary").click();
@@ -325,6 +356,13 @@ const { PDFDocument } = require("pdf-lib");
               pane: rect(".ai-container"),
               separator: rect(".resize-x"),
               input: rect(".chat-composer textarea"),
+              inputValue: document
+                .querySelector(".resize-y")
+                ?.getAttribute("aria-valuenow"),
+              inputMaxHeight: getComputedStyle(
+                document.querySelector(".chat-composer textarea"),
+              ).maxHeight,
+              compact: matchMedia("(max-height: 720px)").matches,
               value: split?.getAttribute("aria-valuenow"),
               max: split?.getAttribute("aria-valuemax"),
             };

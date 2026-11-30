@@ -41,6 +41,7 @@ const { spawn } = require("node:child_process");
         delete env[name];
     }
     const suites = [
+      "composer-desktop",
       "learning-layout-desktop",
       "learning-desktop",
       "agent-desktop",
@@ -66,7 +67,9 @@ const { spawn } = require("node:child_process");
         );
       });
     }
-    console.log("Isolated packaged learning checks passed (3 suites)");
+    console.log(
+      `Isolated packaged learning checks passed (${suites.length} suites)`,
+    );
   } finally {
     // Only the unique temporary directory created above may be removed.
     assert.equal(path.dirname(path.resolve(temp)), path.resolve(os.tmpdir()));
